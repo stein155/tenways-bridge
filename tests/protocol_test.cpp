@@ -97,7 +97,12 @@ static void test_king_meter_profiles() {
     check(&km::profile_for("AGO AIR-BELT_D") == &km::AGO_AIR_PROFILE, "AGO AIR-BELT_D gets the AGO AIR profile");
     check(&km::profile_for("Wayfarer_B") == &km::AGO_AIR_PROFILE, "Wayfarer_B gets the AGO AIR profile");
     check(&km::profile_for("CGO600_D") == &km::AGO_AIR_PROFILE, "CGO600_D gets the AGO AIR profile");
+    check(&km::profile_for("AGOX_D") == &km::AGO_AIR_PROFILE, "AGOX_D gets the AGO AIR profile");
+    check(&km::profile_for("AGOT_D") == &km::AGO_AIR_PROFILE, "AGOT_D gets the AGO AIR profile");
+    check(&km::profile_for("CGO COMPACT_D") == &km::AGO_AIR_PROFILE, "CGO COMPACT_D gets the AGO AIR profile");
     check(&km::profile_for("AGOX") == &km::AGO_PROFILE, "AGOX gets the AGO profile");
+    check(&km::profile_for("AGOT") == &km::AGO_PROFILE, "AGOT gets the AGO profile");
+    check(&km::profile_for("CGO COMPACT") == &km::AGO_PROFILE, "CGO COMPACT gets the AGO profile");
     check(&km::profile_for("CARGO") == &km::AGO_PROFILE, "CARGO gets the AGO profile");
     check(&km::profile_for("") == &km::AGO_PROFILE, "an unnamed bike gets the AGO profile");
     check(km::CGO800_PROFILE.try_encryption && !km::AGO_PROFILE.try_encryption, "only the CGO800 starts encrypted");

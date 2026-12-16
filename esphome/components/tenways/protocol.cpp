@@ -259,7 +259,8 @@ const Profile &profile_for(const char *device_name) {
     if (starts_with(device_name, "Longtail Duo"))
         return LONGTAIL_PROFILE;
     if (starts_with(device_name, "AGO AIR") || starts_with(device_name, "Wayfarer_B") ||
-        starts_with(device_name, "CGO600_D"))
+        starts_with(device_name, "AGOX_D") || starts_with(device_name, "AGOT_D") ||
+        starts_with(device_name, "CGO COMPACT_D") || starts_with(device_name, "CGO600_D"))
         return AGO_AIR_PROFILE;
     return AGO_PROFILE;
 }
