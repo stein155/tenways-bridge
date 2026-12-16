@@ -45,7 +45,7 @@ Newer displays expose a King Meter service (`43480001-f001-4b49-4e47-204d4554455
 | CGO800 | `CGO800` | `04 05` | `05 06 07 08 09 0A 0B 0C 0F 11 23` |
 | CGO009 | `CGO009` | `04 05 70 4F 50` | `06 07 08 09 11 12 0A 0B 0C 0F 23 4F 50` |
 | Longtail Duo | `Longtail Duo` | `04 05 4F 70` | `06 07 08 09 11 0A 0B 0C 0F 23 4F` |
-| AGO AIR | `AGO AIR`, `Wayfarer_B`, `CGO600_D` | `04 05 4F 76` | as Longtail Duo |
+| AGO AIR | `AGO AIR`, `Wayfarer_B`, `AGOX_D`, `AGOT_D`, `CGO COMPACT_D`, `CGO600_D` | `04 05 4F 76` | as Longtail Duo |
 | AGO | anything else, and bikes without a name | `04 05` | `05 06 07 08 09 11 0A 0B 0C 0F 23` |
 
 AGO AIR models and every model whose name ends in `_D` are written with response, like the app does. When a bike does not answer, the bridge first tries the encryption handshake and then the other CRC order.
