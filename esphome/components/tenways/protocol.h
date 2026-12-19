@@ -73,6 +73,7 @@ class FrameParser {
     void reset() {
         this->len_ = 0;
         this->frames_ = 0;
+        this->low_first_frames_ = 0;
     }
     // Appends data and decodes every complete frame. Returns true if any field
     // was decoded; frames failing the CRC check are counted in bad_crc.
@@ -80,6 +81,8 @@ class FrameParser {
 
     // Frames that passed the CRC check since the last reset.
     uint32_t frames() const { return this->frames_; }
+    // Of those, the frames that carried the CRC low byte first.
+    uint32_t low_first_frames() const { return this->low_first_frames_; }
 
  private:
     void append_(const uint8_t *data, size_t len);
@@ -87,6 +90,7 @@ class FrameParser {
     uint8_t buffer_[BUFFER_SIZE]{};
     size_t len_{0};
     uint32_t frames_{0};
+    uint32_t low_first_frames_{0};
 };
 
 // King Meter transport used by newer Tenways displays such as the CGO800.

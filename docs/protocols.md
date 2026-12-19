@@ -13,7 +13,7 @@ Read  0x52 [len] [field_ids...] [CRC16_lo] [CRC16_hi] 0x45
 Write 0x57 [len] [payload...]   [CRC16_lo] [CRC16_hi] 0x45
 ```
 
-The checksum is CRC-16/MODBUS (polynomial `0xA001` reflected, initial value `0xFFFF`), computed over all bytes from the start byte up to the CRC. Requests carry it low byte first; frames from the bike carry it high byte first.
+The checksum is CRC-16/MODBUS (polynomial `0xA001` reflected, initial value `0xFFFF`), computed over all bytes from the start byte up to the CRC. Requests carry it low byte first. Frames from the CGO600 carry it high byte first and those of the CGO600 Pro low byte first; the bridge accepts both.
 
 ### Fields
 

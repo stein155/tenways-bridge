@@ -194,13 +194,17 @@ bool FrameParser::feed(BikeState &state, const uint8_t *data, size_t len, uint32
             continue;
         }
 
-        // Inbound frames carry the CRC high byte first, whereas requests
-        // (build_request) send it low byte first. That asymmetry is how the
-        // bike's protocol behaves.
-        const uint16_t expected = ((uint16_t) this->buffer_[2 + payload_len] << 8) | this->buffer_[3 + payload_len];
-        if (crc16(this->buffer_, 2 + payload_len) != expected) {
+        // Inbound frames of the CGO600 carry the CRC high byte first, whereas
+        // requests (build_request) send it low byte first. The CGO600 Pro
+        // sends it low byte first as well, so both orders are accepted.
+        const uint16_t high_first = ((uint16_t) this->buffer_[2 + payload_len] << 8) | this->buffer_[3 + payload_len];
+        const uint16_t low_first = ((uint16_t) this->buffer_[3 + payload_len] << 8) | this->buffer_[2 + payload_len];
+        const uint16_t actual = crc16(this->buffer_, 2 + payload_len);
+        if (actual != high_first && actual != low_first) {
             ++bad_crc;
         } else {
+            if (actual != high_first)
+                ++this->low_first_frames_;
             ++this->frames_;
             size_t pos = 2;
             const size_t payload_end = 2 + payload_len;
