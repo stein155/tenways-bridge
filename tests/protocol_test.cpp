@@ -334,6 +334,17 @@ static void test_nus_parser_resync() {
     BikeState crc_state;
     check(crc_parser.feed(crc_state, both.data(), both.size(), bad) && bad == bad_before + 1 && crc_state.battery == 64,
           "CGO600 CRC failure counted, next frame parsed");
+
+    // The CGO600 Pro sends its CRC low byte first.
+    const Bytes pro = reply({0x52, 3, FIELD_BATTERY, 1, 63}, true);
+    FrameParser pro_parser;
+    BikeState pro_state;
+    uint32_t pro_bad = 0;
+    check(pro_parser.feed(pro_state, pro.data(), pro.size(), pro_bad) && pro_state.battery == 63 && pro_bad == 0 &&
+              pro_parser.low_first_frames() == 1,
+          "CGO600 Pro frame with the CRC low byte first");
+    pro_parser.reset();
+    check(pro_parser.low_first_frames() == 0, "reset clears the low byte first count");
 }
 
 static void test_nus_light_commands() {
