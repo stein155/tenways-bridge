@@ -16,4 +16,4 @@ clang-format --dry-run --Werror "${cpp[@]}"
 ruff check .
 ruff format --check .
 yamllint --strict .
-shellcheck tests/*.sh lint.sh
+shellcheck tests/*.sh tests/blueprint/*.sh lint.sh

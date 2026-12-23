@@ -59,8 +59,8 @@ python3 installer/local_esphome_config.py && esphome compile esphome/.install-es
   shows the component's log
 - `tests/installer_test.py`: the site and manifest of the web installer
 
-The ride blueprint has its own tests in Home Assistant's test harness (Python 3.13):
-`pip install -r tests/blueprint/requirements.txt && pytest tests/blueprint`.
+The ride blueprint has its own tests in Home Assistant's test harness (Python 3.14):
+`tests/blueprint/install.sh && pytest tests/blueprint`.
 
 Real displays, Bluetooth and Home Assistant are validated manually:
 1. Run `tests/run.sh` and compile `esphome/dev.yaml` and `esphome/.install-esp32.yaml`.
