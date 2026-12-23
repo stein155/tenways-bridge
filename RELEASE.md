@@ -1,49 +1,21 @@
-# v1.0.0
+# Releasing
 
-First release of the CGO600 ESP32 BLE bridge: firmware for a Tenways CGO600 e-bike with MQTT support, Home Assistant auto-discovery, OTA updates, and a built-in web dashboard.
+A release builds the firmware, attaches it to the release and publishes the web installer. Installed bridges
+offer it as an update in Home Assistant, so only release what is meant for everyone; mark anything else as a
+prerelease.
 
-## Features
+1. Merge the changes and wait until CI is green on `main`.
+2. Pick the version: a patch for fixes, a minor for features, a major when users have to change something.
+3. Write the notes for people who own a bike, not for developers:
+   - what changed and for which displays, with thanks to whoever reported or tested it;
+   - what is confirmed on a real bike and what is not;
+   - how to upgrade, and what changes in Home Assistant;
+   - a link to the full changelog.
+4. Publish:
 
-### Web dashboard
-- Live dashboard served directly from the ESP32
-- BLE and MQTT status indicators
-- On-device configuration for MQTT and BLE settings
-- OTA-friendly workflow with separate LittleFS web assets
+   ```bash
+   gh release create vX.Y.Z --target main --title vX.Y.Z --notes-file notes.md
+   ```
 
-### Telemetry
-- Battery percentage
-- Current speed (km/h)
-- Max speed (km/h)
-- Average speed (km/h)
-- Trip distance (km)
-- Trip duration (seconds)
-- Remaining range (km)
-- Total range (km)
-- Light on/off
-- Serial number
-- Last connected timestamp (UTC ISO 8601)
-
-### MQTT / Home Assistant
-- Publish telemetry to any MQTT broker
-- Home Assistant auto-discovery so entities appear automatically
-- Availability tracking with Last Will and Testament
-- Stable per-sensor state topics for clean HA integration
-
-### Connectivity
-- BLE scanning with name matching
-- Device address caching for faster reconnection
-- Auto-retry with backoff
-- WiFi setup portal for first-time provisioning
-- OTA firmware upload over the local network
-
-## Build
-
-```bash
-pio run -d firmware
-pio run -d firmware -t buildfs
-```
-
-## Tested on
-- ESP32 DevKit style boards
-- Home Assistant via MQTT autodiscovery
-- macOS for local flashing and OTA
+5. Check the *Web Installer* workflow, the files on the release and the version in the
+   [manifest](https://stein155.github.io/tenways-bridge/manifest.json).

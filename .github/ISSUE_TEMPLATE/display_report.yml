@@ -1,0 +1,35 @@
+name: Display report
+description: Tell whether the bridge works with your bike, so its display can be marked as tested
+title: "[Display]: "
+body:
+  - type: input
+    id: display
+    attributes:
+      label: Bike and Bluetooth name
+      description: The log shows the name as "Found bike '...'".
+      placeholder: Tenways CGO800S, "CGO800S"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Firmware version
+      description: Release tag or commit SHA
+      placeholder: v2.0.2 or abc1234
+    validations:
+      required: true
+  - type: textarea
+    id: works
+    attributes:
+      label: What works and what does not?
+      description: Compare battery, odometer and trip with the display, and try the light switch.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: >-
+        From "Found bike" until the first minute of data. The raw frames contain the serial number of
+        your bike; remove it if you do not want to share it.
+      render: text
