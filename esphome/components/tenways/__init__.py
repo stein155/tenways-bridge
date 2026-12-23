@@ -1,7 +1,7 @@
 import esphome.codegen as cg
 import esphome.config_validation as cv
-from esphome.components import esp32_ble, esp32_ble_client, esp32_ble_tracker
-from esphome.const import CONF_ID
+from esphome.components import esp32_ble, esp32_ble_client, esp32_ble_tracker, time
+from esphome.const import CONF_ID, CONF_TIME_ID
 
 AUTO_LOAD = ["esp32_ble_client", "esp32_ble_tracker", "sensor", "switch", "text_sensor"]
 DEPENDENCIES = ["esp32"]
@@ -44,6 +44,8 @@ CONFIG_SCHEMA = cv.All(
                 cv.positive_time_period_milliseconds,
                 cv.Range(min=cv.TimePeriod(milliseconds=500), max=cv.TimePeriod(seconds=10)),
             ),
+            # Sets the clock of displays that have one.
+            cv.Optional(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
         }
     )
     .extend(esp32_ble_tracker.ESP_BLE_DEVICE_SCHEMA)
@@ -61,3 +63,5 @@ async def to_code(config):
     cg.add(var.set_storage_key(str(config[CONF_ID])))
     cg.add(var.set_device_names(config[CONF_DEVICE_NAMES]))
     cg.add(var.set_poll_interval(config[CONF_POLL_INTERVAL]))
+    if CONF_TIME_ID in config:
+        cg.add(var.set_time(await cg.get_variable(config[CONF_TIME_ID])))

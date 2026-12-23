@@ -188,6 +188,7 @@ is being set up.
 | `sensor` | `power` | W |
 | `text_sensor` | `serial_number`, `firmware_version`, `ble_status` | |
 | `switch` | `light` | |
+| `button` | `clear_trip` (optional) | |
 
 **Rides.** The [ride blueprint](homeassistant/blueprints/automation/tenways_rides.yaml) logs the rides of a bike
 as an event in a calendar, such as a [local calendar](https://www.home-assistant.io/integrations/local_calendar/),
@@ -196,6 +197,25 @@ bridge missed the arrival, and rides between two sightings of the bike count as 
 end, distance, duration, average speed and battery use; it also fires the `tenways_ride` event and can update a
 text helper with the last ride. Per bike, create a text helper (maximum length 255) for the blueprint's state,
 create an automation from the blueprint, and run it once. A calendar card in list view shows the rides.
+
+**Clear trip and clock.** Both are optional, for bikes on the King Meter protocol, and not part of the installed
+firmware. The button resets the trip on the bike: distance, duration and the maximum and average speed. With
+`time_id`, the bridge sets the clock of the AGOX, AGOT, CARGO and Longtail Duo every time it connects, so the
+display follows daylight saving time. Add them to your own configuration:
+
+```yaml
+time:
+  - platform: homeassistant
+    id: ha_time
+
+tenways:
+  time_id: ha_time
+
+button:
+  - platform: tenways
+    clear_trip:
+      name: Clear trip
+```
 
 **Distance per period.** The odometer is a `total_increasing` sensor, so Home Assistant keeps long-term
 statistics for it. A bike can restart its odometer by itself; Home Assistant and the ride blueprint treat the

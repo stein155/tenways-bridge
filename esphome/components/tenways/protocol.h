@@ -110,6 +110,9 @@ static constexpr uint8_t HEADER_BYTE = 0x00;
 static constexpr uint8_t END_BYTE = 0x45;
 static constexpr size_t OVERHEAD = 6;  // type, header, len, crc, crc, end
 static constexpr uint8_t KEY_LIGHT = 0x11;
+static constexpr uint8_t KEY_CLEAR_TRIP = 0x2D;
+static constexpr uint8_t KEY_CLOCK = 0x3C;
+static constexpr uint8_t CLOCK_LEN = 7;
 
 // One driver of the Tenways app: what a display is asked for, how its
 // requests are checksummed and how its values decode.
@@ -150,6 +153,12 @@ size_t build_write(uint8_t *out, uint8_t key, const uint8_t *value, uint8_t size
 inline size_t build_write(uint8_t *out, uint8_t key, uint8_t value, bool crc_low_first) {
     return build_write(out, key, &value, 1, crc_low_first);
 }
+
+// True for the models whose clock the Tenways app sets.
+bool has_clock(const char *device_name);
+// Encodes a local wall-clock time as the value of KEY_CLOCK.
+void encode_clock(uint8_t (&out)[CLOCK_LEN], uint16_t year, uint8_t month, uint8_t day, uint8_t hour, uint8_t minute,
+                  uint8_t second);
 
 // Reassembles notification chunks into King Meter frames and decodes their
 // keys into the shared BikeState. Frames pass with either CRC byte order.

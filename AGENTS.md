@@ -62,7 +62,8 @@ python3 installer/local_esphome_config.py && esphome compile esphome/.install-ci
 
 ## Naming
 - Keep entity keys stable: `battery`, `speed`, `max_speed`, `avg_speed`, `trip_distance`, `trip_duration`,
-  `remaining_range`, `odometer`, `power`, `serial_number`, `firmware_version`, `ble_status`, `light`.
+  `remaining_range`, `odometer`, `power`, `serial_number`, `firmware_version`, `ble_status`, `light`,
+  `clear_trip`.
 - Keep the `tenways_ride` event name of the blueprint stable.
 
 ## Files To Treat Carefully
