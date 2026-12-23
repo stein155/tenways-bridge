@@ -72,7 +72,8 @@ same ESP32.
 | Display | Status |
 | --- | --- |
 | **Tenways CGO600** | ✅ Tested |
-| Tenways CGO600 Pro, PLUS, Pro-C, Pro_T | 🧪 Experimental |
+| **Tenways CGO600 Pro** | ✅ Tested |
+| Tenways CGO600 PLUS, Pro-C, Pro_T | 🧪 Experimental |
 | Tenways CGO800S, CGO800 Plus | 🧪 Experimental: connects, data unconfirmed |
 | Tenways CGO009, Longtail Duo, AGO AIR, Wayfarer_B, CGO600_D, AGO, AGOX, AGOT, CARGO, CGO COMPACT_D, CGO001 | 🧪 Experimental |
 
