@@ -1,10 +1,9 @@
 #include "crypto.h"
 
 #include <cstring>
+#include <psa/crypto.h>
 
 #include "protocol.h"
-#include "mbedtls/cipher.h"
-#include "mbedtls/md.h"
 
 namespace esphome::tenways::protocol {
 
@@ -20,46 +19,71 @@ static const uint8_t SESSION_SECRET[32] = {0x12, 0x34, 0x56, 0x78, 0x90, 0xAB, 0
                                            0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE,
                                            0xFF, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08};
 
-// AES-256-CBC without padding; the callers pad. The generic cipher API also
-// works where ESP-IDF swaps in its hardware AES driver.
+// A key in the PSA store for as long as one operation needs it. PSA is the
+// interface that mbedtls 3 (ESP-IDF 5) and 4 (ESP-IDF 6) have in common.
+class PsaKey {
+ public:
+    PsaKey(psa_key_type_t type, psa_key_usage_t usage, psa_algorithm_t algorithm, const uint8_t *key, size_t len) {
+        psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
+        psa_set_key_type(&attributes, type);
+        psa_set_key_usage_flags(&attributes, usage);
+        psa_set_key_algorithm(&attributes, algorithm);
+        // ESP-IDF 6 initializes PSA at boot, ESP-IDF 5 does not; again is harmless.
+        this->ok_ =
+            psa_crypto_init() == PSA_SUCCESS && psa_import_key(&attributes, key, len, &this->id_) == PSA_SUCCESS;
+    }
+    ~PsaKey() {
+        if (this->ok_)
+            psa_destroy_key(this->id_);
+    }
+    PsaKey(const PsaKey &) = delete;
+    PsaKey &operator=(const PsaKey &) = delete;
+
+    bool ok() const { return this->ok_; }
+    psa_key_id_t id() const { return this->id_; }
+
+ private:
+    psa_key_id_t id_{};
+    bool ok_;
+};
+
+// AES-256-CBC without padding; the callers pad.
 static bool aes_cbc(const uint8_t key[32], const uint8_t iv[16], bool encrypt, const uint8_t *in, size_t len,
                     uint8_t *out) {
-    const mbedtls_cipher_info_t *info = mbedtls_cipher_info_from_type(MBEDTLS_CIPHER_AES_256_CBC);
-    if (info == nullptr)
+    static constexpr psa_algorithm_t ALGORITHM = PSA_ALG_CBC_NO_PADDING;
+    const PsaKey aes(PSA_KEY_TYPE_AES, encrypt ? PSA_KEY_USAGE_ENCRYPT : PSA_KEY_USAGE_DECRYPT, ALGORITHM, key, 32);
+    if (!aes.ok())
         return false;
-    mbedtls_cipher_context_t ctx;
-    mbedtls_cipher_init(&ctx);
-    size_t out_len = 0;
-    const bool ok = mbedtls_cipher_setup(&ctx, info) == 0 &&
-                    mbedtls_cipher_setkey(&ctx, key, 256, encrypt ? MBEDTLS_ENCRYPT : MBEDTLS_DECRYPT) == 0 &&
-                    mbedtls_cipher_set_padding_mode(&ctx, MBEDTLS_PADDING_NONE) == 0 &&
-                    mbedtls_cipher_crypt(&ctx, iv, BLOCK, in, len, out, &out_len) == 0 && out_len == len;
-    mbedtls_cipher_free(&ctx);
+    psa_cipher_operation_t operation = PSA_CIPHER_OPERATION_INIT;
+    size_t updated = 0;
+    size_t finished = 0;
+    const bool ok = (encrypt ? psa_cipher_encrypt_setup(&operation, aes.id(), ALGORITHM)
+                             : psa_cipher_decrypt_setup(&operation, aes.id(), ALGORITHM)) == PSA_SUCCESS &&
+                    psa_cipher_set_iv(&operation, iv, BLOCK) == PSA_SUCCESS &&
+                    psa_cipher_update(&operation, in, len, out, len, &updated) == PSA_SUCCESS &&
+                    psa_cipher_finish(&operation, out + updated, len - updated, &finished) == PSA_SUCCESS &&
+                    updated + finished == len;
+    psa_cipher_abort(&operation);
     return ok;
 }
 
-static bool hmac_sha256(const uint8_t *key, size_t key_len, const uint8_t *a, size_t a_len, const uint8_t *b,
-                        size_t b_len, uint8_t out[32]) {
-    const mbedtls_md_info_t *info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
-    if (info == nullptr)
-        return false;
-    mbedtls_md_context_t ctx;
-    mbedtls_md_init(&ctx);
-    const bool ok = mbedtls_md_setup(&ctx, info, 1) == 0 && mbedtls_md_hmac_starts(&ctx, key, key_len) == 0 &&
-                    mbedtls_md_hmac_update(&ctx, a, a_len) == 0 &&
-                    (b_len == 0 || mbedtls_md_hmac_update(&ctx, b, b_len) == 0) &&
-                    mbedtls_md_hmac_finish(&ctx, out) == 0;
-    mbedtls_md_free(&ctx);
-    return ok;
+static bool hmac_sha256(const uint8_t *key, size_t key_len, const uint8_t *data, size_t len, uint8_t out[32]) {
+    static constexpr psa_algorithm_t ALGORITHM = PSA_ALG_HMAC(PSA_ALG_SHA_256);
+    const PsaKey hmac(PSA_KEY_TYPE_HMAC, PSA_KEY_USAGE_SIGN_MESSAGE, ALGORITHM, key, key_len);
+    size_t written = 0;
+    return hmac.ok() && psa_mac_compute(hmac.id(), ALGORITHM, data, len, out, 32, &written) == PSA_SUCCESS &&
+           written == 32;
 }
 
 bool derive_session_key(const uint8_t app_random[16], const uint8_t device_random[16], uint8_t key[32]) {
     uint8_t prk[32];
-    if (!hmac_sha256(app_random, HANDSHAKE_VALUE_LEN, SESSION_SECRET, sizeof(SESSION_SECRET), nullptr, 0, prk))
+    if (!hmac_sha256(app_random, HANDSHAKE_VALUE_LEN, SESSION_SECRET, sizeof(SESSION_SECRET), prk))
         return false;
     // A 32-byte key is a single expand block: T(1) = HMAC(PRK, info | 0x01).
-    static const uint8_t COUNTER = 0x01;
-    return hmac_sha256(prk, sizeof(prk), device_random, HANDSHAKE_VALUE_LEN, &COUNTER, 1, key);
+    uint8_t info[HANDSHAKE_VALUE_LEN + 1];
+    memcpy(info, device_random, HANDSHAKE_VALUE_LEN);
+    info[HANDSHAKE_VALUE_LEN] = 0x01;
+    return hmac_sha256(prk, sizeof(prk), info, sizeof(info), key);
 }
 
 const uint8_t *km_handshake_value(const uint8_t *data, size_t len, uint8_t type, uint8_t key) {

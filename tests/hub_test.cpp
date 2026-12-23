@@ -357,7 +357,7 @@ struct Bridge : TenwaysComponent, test::Radio {
         this->events_.clear();
         // The order of the stack when the client closes the link.
         this->send_close_(100);
-        this->send_event_(110, ESP_GATTC_DISCONNECT_EVT, {});
+        this->send_event_(150, ESP_GATTC_DISCONNECT_EVT, {});
         return ESP_OK;
     }
     int register_for_notify(uint16_t handle) override {
@@ -685,6 +685,23 @@ static void test_lost_link() {
     bridge.lose_link(NEVER);
     bridge.run(11000);
     check(bridge.status.state == "searching" && scanning(), "searches again when the close never comes");
+}
+
+// The stack reports the end of a closed link when the next one may be on its way.
+static void test_late_disconnect() {
+    Bridge bridge;
+    Cgo600 display;
+    bridge.join("CGO600", display);
+    bridge.run(3000);
+    bridge.disconnect();
+    while (bridge.status.state != "searching")
+        bridge.run(10);
+    display.discovery_delay = NEVER;
+    bridge.find("CGO600", display);
+    bridge.run(1000);
+    check(bridge.status.state == "connecting" && !scanning(), "a late disconnect leaves the next setup alone");
+    bridge.run(20000);
+    check(bridge.closes == 2 && scanning(), "and its timeout");
 }
 
 static void test_link_lost_during_setup() {
@@ -1241,6 +1258,7 @@ int main(int argc, char **argv) {
     RUN(test_open_fails());
     RUN(test_open_refused());
     RUN(test_lost_link());
+    RUN(test_late_disconnect());
     RUN(test_link_lost_during_setup());
     RUN(test_subscription());
     RUN(test_unknown_service());

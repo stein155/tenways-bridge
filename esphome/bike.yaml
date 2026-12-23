@@ -8,12 +8,14 @@
 #         name: Bike 1          # device name in Home Assistant
 #         device_name: CGO600   # part of the bike's Bluetooth name
 #
-# Each bike takes one BLE connection; ESP-IDF allows three by default.
+# Each bike takes one BLE connection; ESP-IDF allows three by default. Needs
+# ESPHome 2026.11 or newer, which asks for the relation of a device.
 
 esphome:
   devices:
     - id: ${id}_device
       name: ${name}
+      relation: via  # a device of its own, reached through the bridge
 
 tenways:
   - id: ${id}
