@@ -2,7 +2,7 @@
 
 A release builds the firmware, attaches it to the release and publishes the web installer. Installed bridges
 offer it as an update in Home Assistant, so only release what is meant for everyone; mark anything else as a
-prerelease.
+prerelease. A prerelease that becomes a full release later is published to the installer at that moment.
 
 1. Merge the changes and wait until CI is green on `main`.
 2. Pick the version: a patch for fixes, a minor for features, a major when users have to change something.

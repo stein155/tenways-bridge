@@ -60,7 +60,7 @@ blueprint:
       default: 0.2
       selector:
         number:
-          min: 0
+          min: 0.1
           max: 10
           step: 0.1
           unit_of_measurement: km
@@ -91,49 +91,50 @@ variables:
   odometer_entity: !input odometer
   ride_time_entity: !input ride_time
   battery_entity: !input battery
-  odometer: "{{ states(odometer_entity) | float(none) }}"
-  ride_time: "{{ states(ride_time_entity) | float(none) }}"
-  battery: "{{ states(battery_entity) | int(none) }}"
-  stamp: "{{ now().isoformat() }}"
-  reading: "{{ {'odometer': odometer, 'ride_time': ride_time, 'battery': battery, 'seen': stamp} | to_json }}"
-  base: >-
-    {% set raw = states(baseline_entity) %}
-    {% set base = raw | from_json if raw.startswith('{') else none %}
-    {{ base if base and base.odometer is number else none }}
-  ride: >-
-    {% if odometer is not none and base and odometer - base.odometer >= min_distance %}
-      {% set distance = odometer - base.odometer %}
-      {% set end = as_datetime(stamp) %}
-      {% set duration = (ride_time - base.ride_time) | int
-           if ride_time is not none and base.ride_time is not none and ride_time > base.ride_time else none %}
-      {% set start = end - timedelta(seconds=duration) if duration else as_datetime(base.seen) %}
-      {{ {
-        'start': start.isoformat(),
-        'end': end.isoformat(),
-        'distance_km': distance | round(1),
-        'duration_s': duration,
-        'avg_speed_kmh': (distance / duration * 3600) | round(1) if duration else none,
-        'battery_start': base.battery,
-        'battery_end': battery,
-      } }}
-    {% else %}
-      {{ none }}
-    {% endif %}
-  # One template line per part: splitting a line changes the folded text.
-  # yamllint disable rule:line-length
-  summary: >-
-    {% if ride %}
-      {{ ride.distance_km }} km
-      {%- if ride.duration_s %} in {{ (ride.duration_s / 60) | round | int }} min at {{ ride.avg_speed_kmh }} km/h{% endif %}
-      {%- if ride.battery_start is not none and ride.battery_end is not none %}, battery {{ ride.battery_start }}% → {{ ride.battery_end }}%{% endif %}
-    {% endif %}
-  # yamllint enable rule:line-length
-
-conditions:
-  - condition: template
-    value_template: "{{ odometer is not none }}"
 
 actions:
+  # Read here and not with the trigger: a queued run has to see the baseline the
+  # run before it stored, or it counts the same ride again.
+  - variables:
+      odometer: "{{ states(odometer_entity) | float(none) }}"
+      ride_time: "{{ states(ride_time_entity) | float(none) }}"
+      battery: "{{ states(battery_entity) | int(none) }}"
+      stamp: "{{ now().isoformat() }}"
+      reading: "{{ {'odometer': odometer, 'ride_time': ride_time, 'battery': battery, 'seen': stamp} | to_json }}"
+      base: >-
+        {% set raw = states(baseline_entity) %}
+        {% set base = raw | from_json if raw.startswith('{') else none %}
+        {{ base if base and base.odometer is number else none }}
+      ride: >-
+        {% set distance = (odometer - base.odometer) | round(1) if odometer is not none and base else 0 %}
+        {% if distance > 0 and distance >= min_distance %}
+          {% set end = as_datetime(stamp) %}
+          {% set duration = (ride_time - base.ride_time) | int
+               if ride_time is not none and base.ride_time is not none and ride_time > base.ride_time else none %}
+          {% set start = end - timedelta(seconds=duration) if duration else as_datetime(base.seen) %}
+          {{ {
+            'start': start.isoformat(),
+            'end': end.isoformat(),
+            'distance_km': distance,
+            'duration_s': duration,
+            'avg_speed_kmh': (distance / duration * 3600) | round(1) if duration else none,
+            'battery_start': base.battery,
+            'battery_end': battery,
+          } }}
+        {% else %}
+          {{ none }}
+        {% endif %}
+      # One template line per part: splitting a line changes the folded text.
+      # yamllint disable rule:line-length
+      summary: >-
+        {% if ride %}
+          {{ ride.distance_km }} km
+          {%- if ride.duration_s %} in {{ (ride.duration_s / 60) | round | int }} min at {{ ride.avg_speed_kmh }} km/h{% endif %}
+          {%- if ride.battery_start is not none and ride.battery_end is not none %}, battery {{ ride.battery_start }}% → {{ ride.battery_end }}%{% endif %}
+        {% endif %}
+      # yamllint enable rule:line-length
+  - condition: template
+    value_template: "{{ odometer is not none }}"
   - choose:
       - alias: Ride
         conditions: "{{ ride is mapping }}"

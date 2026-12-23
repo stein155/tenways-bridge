@@ -4,31 +4,41 @@ name: Web Installer
 # release is deployed. A manual run builds the site without deploying it.
 on:
   release:
-    types: [published]
+    types: [published, released]
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
+# GitHub keeps one waiting run per group: with both events of a release in one
+# group, the run that builds could be dropped for the one that does nothing.
 concurrency:
-  group: pages
+  group: pages-${{ github.event.action }}
   cancel-in-progress: false
 
 jobs:
   build:
+    # A full release sends both events, a prerelease only "published" and one
+    # that is promoted later only "released": build each release once.
+    if: >-
+      github.event_name != 'release' || github.event.action == 'released' ||
+      github.event.release.prerelease
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: '3.12'
 
-      - name: Install ESPHome
-        run: pip install esphome==2026.10.0
+      - name: Install ESPHome and mbedtls
+        run: |
+          pip install -r requirements.txt
+          sudo apt-get update && sudo apt-get install -y libmbedtls-dev
+
+      - name: Run host tests
+        run: tests/run.sh
 
       - name: Determine version
         id: version
@@ -56,31 +66,54 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: python3 installer/build_site.py --version "$VERSION" --out site
 
-      - name: Attach firmware to the release
-        if: github.event_name == 'release'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+      - name: Collect release files
         run: |
+          mkdir release-files
           for kind in factory ota; do
-            cp "site/esphome/tenways-bridge-esp32.$kind.bin" "tenways-bridge-$kind.bin"
-            cp "site/esphome/tenways-bridge-esp32s3.$kind.bin" "tenways-bridge-esp32s3-$kind.bin"
-            cp "site/esphome/tenways-bridge-esp32c3.$kind.bin" "tenways-bridge-esp32c3-$kind.bin"
+            cp "site/esphome/tenways-bridge-esp32.$kind.bin" "release-files/tenways-bridge-$kind.bin"
+            cp "site/esphome/tenways-bridge-esp32s3.$kind.bin" "release-files/tenways-bridge-esp32s3-$kind.bin"
+            cp "site/esphome/tenways-bridge-esp32c3.$kind.bin" "release-files/tenways-bridge-esp32c3-$kind.bin"
           done
-          sha256sum tenways-bridge-*.bin > SHA256SUMS
-          gh release upload "$RELEASE_TAG" tenways-bridge-*.bin SHA256SUMS --clobber
+          cd release-files && sha256sum tenways-bridge-*.bin > SHA256SUMS
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release-files
+          path: release-files
+
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa  # v3
         with:
           path: site
+
+  attach:
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: release-files
+          path: release-files
+
+      - name: Attach firmware to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" release-files/* --clobber
 
   deploy:
     needs: build
     if: github.event_name == 'release' && !github.event.release.prerelease
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e  # v4

@@ -274,7 +274,7 @@ Version 2 is a breaking release:
 | [`esphome/`](esphome) | the configuration the installer flashes, the per-bike package and the development configuration |
 | [`homeassistant/blueprints/`](homeassistant/blueprints) | the ride blueprint |
 | [`installer/`](installer) | the web installer page and the scripts that publish it |
-| [`tests/`](tests) | host tests: the protocol code, and the BLE hub against simulated displays |
+| [`tests/`](tests) | host tests: the protocol code, the BLE hub against simulated displays, the installer scripts and the ride blueprint |
 | [`docs/`](docs) | the [protocol reference](docs/protocols.md) |
 
 You do not need a bike to work on the component; the host tests run on any machine with a C++17 compiler

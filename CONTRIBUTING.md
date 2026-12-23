@@ -14,8 +14,8 @@ Contributions are welcome. This is a small, independent hobby project.
 
 ## Build and test
 
-Install [ESPHome](https://esphome.io/guides/installing_esphome) at the version pinned in
-`.github/workflows/esphome.yml`, then:
+Install [ESPHome](https://esphome.io/guides/installing_esphome) at the version CI uses, with
+`pip install -r requirements.txt`, then:
 
 ```bash
 tests/run.sh                                            # host tests, needs mbedtls

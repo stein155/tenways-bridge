@@ -30,10 +30,11 @@ No additional agent/editor rule files currently exist in this repo:
 - `esphome/bike.yaml`: package for one bike as its own Home Assistant device
 - `esphome/dev.yaml`: development configuration with two bikes (uses `esphome/secrets.yaml`)
 - `installer/`: web installer page and site assembly
-- `.github/workflows/esphome.yml`: tests and compile CI; `.github/workflows/installer.yml`: Pages + release assets
+- `.github/workflows/esphome.yml`: tests and compile CI; `.github/workflows/installer.yml`: Pages + release assets;
+  `.github/workflows/blueprint.yml`: the ride blueprint in Home Assistant
 
 ## Environment
-Install ESPHome (`pip install esphome==2026.10.0`, the version pinned in CI; it needs Python 3.12 or newer).
+Install ESPHome (`pip install -r requirements.txt`, the version CI uses; it needs Python 3.12 or newer).
 Copy `esphome/secrets.yaml.example` to `esphome/secrets.yaml` before compiling `esphome/dev.yaml`.
 
 ## Commands
@@ -56,6 +57,10 @@ python3 installer/local_esphome_config.py && esphome compile esphome/.install-es
 - `tests/protocol_test.cpp`: frames, parsing, encryption, handshake, write queue
 - `tests/hub_test.cpp`: the hub against simulated displays, on the ESPHome stand-in of `tests/stubs`; `tests/run.sh -v`
   shows the component's log
+- `tests/installer_test.py`: the site and manifest of the web installer
+
+The ride blueprint has its own tests in Home Assistant's test harness (Python 3.13):
+`pip install -r tests/blueprint/requirements.txt && pytest tests/blueprint`.
 
 Real displays, Bluetooth and Home Assistant are validated manually:
 1. Run `tests/run.sh` and compile `esphome/dev.yaml` and `esphome/.install-esp32.yaml`.
