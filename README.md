@@ -83,7 +83,8 @@ Does yours work, or not? A [display report](https://github.com/stein155/tenways-
 
 ## What you need
 
-- An **ESP32** board with Bluetooth, such as an ESP32 DevKit (`esp32dev`), and a USB cable and charger for it.
+- An **ESP32** board, such as an ESP32 DevKit (`esp32dev`), and a USB cable and charger for it. The installer also
+  has firmware for the **ESP32-S3** and **ESP32-C3**, which is newer and less tested.
   No wiring and nothing on the bike: the bridge only listens over Bluetooth.
 - A spot for it within Bluetooth range of where the bike is parked, and in reach of your WiFi.
 - [Home Assistant](https://www.home-assistant.io) with the ESPHome integration.
@@ -99,6 +100,11 @@ Does yours work, or not? A [display report](https://github.com/stein155/tenways-
 
 Place the ESP32 near where the bike is parked. The installed firmware handles one bike
 and finds it by name.
+
+**Updates.** Home Assistant shows a new release on the bridge's *Bridge firmware* entity and installs it with one
+click. A bridge on v2.0.2 or older does not have that entity yet: install the `ota` file for your board from the
+[latest release](https://github.com/stein155/tenways-bridge/releases/latest) once, or use the web installer. A bridge
+you adopted in the ESPHome dashboard is updated there instead.
 
 ### Build it yourself
 

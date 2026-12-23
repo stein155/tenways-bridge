@@ -21,7 +21,9 @@ No additional agent/editor rule files currently exist in this repo:
 - `esphome/components/tenways/crypto.h/.cpp`: the encrypted session of the CGO800 Plus and CGO600 variants
 - `esphome/components/tenways/scan_coordinator.h`: scan pausing (during a connection setup, and once every bike
   is connected) shared with other bike components; keep it identical to the copies in those repositories
-- `esphome/tenways-bridge.yaml`: configuration flashed by the web installer
+- `esphome/tenways-bridge.yaml`: configuration flashed by the web installer; `tenways-bridge-s3.yaml` and
+  `tenways-bridge-c3.yaml` adapt it to those chips
+- `esphome/update.yaml`: firmware updates in Home Assistant, only added to the installer builds
 - `esphome/bike.yaml`: package for one bike as its own Home Assistant device
 - `esphome/dev.yaml`: development configuration with two bikes (uses `esphome/secrets.yaml`)
 - `installer/`: web installer page and site assembly
@@ -40,7 +42,7 @@ tests/run.sh
 esphome compile esphome/dev.yaml
 esphome upload esphome/dev.yaml --device <bridge-ip>
 esphome logs esphome/dev.yaml --device <bridge-ip>
-python3 installer/local_esphome_config.py && esphome compile esphome/.install-ci.yaml
+python3 installer/local_esphome_config.py && esphome compile esphome/.install-esp32.yaml
 ```
 
 `esphome upload` only uploads the last build; run `compile` first after changes.
@@ -48,7 +50,7 @@ python3 installer/local_esphome_config.py && esphome compile esphome/.install-ci
 ## Tests
 `tests/run.sh` runs the host tests of the protocol code (frames, parsing, encryption); it needs mbedtls
 (`libmbedtls-dev`, or `brew install mbedtls@3`). Everything else is validated manually:
-1. Run `tests/run.sh` and compile both configurations.
+1. Run `tests/run.sh` and compile `esphome/dev.yaml` and `esphome/.install-esp32.yaml`.
 2. Flash hardware if needed.
 3. Verify the logs, BLE connection and the Home Assistant entities.
 
@@ -72,7 +74,7 @@ python3 installer/local_esphome_config.py && esphome compile esphome/.install-ci
 - `protocol::BikeState`: changing its layout needs a new `LAST_STATE_MAGIC` in `tenways.cpp`
 
 ## Workflow Notes
-- At minimum ensure both configurations compile.
+- At minimum ensure `esphome/dev.yaml` and the installer configurations compile.
 - For protocol changes, keep field IDs and entity keys stable.
 - Be explicit that only the protocol code has automated tests. `./lint.sh` is the lint gate CI runs; install the
   pinned linters with `pip install -r requirements-lint.txt`.

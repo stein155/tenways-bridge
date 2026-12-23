@@ -1,0 +1,15 @@
+# Firmware updates in Home Assistant, for the firmware of the web installer.
+#
+# The installer builds add this to tenways-bridge.yaml. It is not part of that
+# file on purpose: an adopted bridge has its own configuration, which such an
+# update would replace. Adopted bridges are updated by ESPHome itself.
+
+http_request:
+
+ota:
+  - platform: http_request
+
+update:
+  - platform: http_request
+    name: Bridge firmware
+    source: https://stein155.github.io/tenways-bridge/manifest.json

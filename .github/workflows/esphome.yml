@@ -29,6 +29,10 @@ jobs:
 
   compile:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [dev, .install-esp32, .install-esp32s3, .install-esp32c3]
     steps:
       - uses: actions/checkout@v4
 
@@ -49,10 +53,8 @@ jobs:
           api_encryption_key: "$(openssl rand -base64 32)"
           EOF
 
-      - name: Compile development configuration
-        run: esphome compile esphome/dev.yaml
+      - name: Write web installer configurations
+        run: python3 installer/local_esphome_config.py
 
-      - name: Compile web installer configuration
-        run: |
-          python3 installer/local_esphome_config.py
-          esphome compile esphome/.install-ci.yaml
+      - name: Compile
+        run: esphome compile "esphome/${{ matrix.config }}.yaml"

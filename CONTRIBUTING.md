@@ -5,7 +5,8 @@ Contributions are welcome. This is a small, independent hobby project.
 ## Layout
 
 - `esphome/components/tenways/`: the ESPHome component (C++ and Python)
-- `esphome/tenways-bridge.yaml`: the configuration the web installer flashes
+- `esphome/tenways-bridge*.yaml`: the configurations the web installer flashes, one per chip
+- `esphome/update.yaml`: firmware updates in Home Assistant, for the installer builds
 - `esphome/bike.yaml`, `esphome/dev.yaml`: per-bike package and development configuration
 - `homeassistant/blueprints/`: Home Assistant blueprints
 - `installer/`: the web installer page and the scripts that publish it
@@ -22,11 +23,11 @@ pip install -r requirements-lint.txt && ./lint.sh       # the lint gate CI runs;
 cp esphome/secrets.yaml.example esphome/secrets.yaml    # fill in WiFi and keys
 esphome run esphome/dev.yaml                            # compile and flash over USB or WiFi
 esphome logs esphome/dev.yaml                           # live logs over WiFi
-python3 installer/local_esphome_config.py && esphome compile esphome/.install-ci.yaml
+python3 installer/local_esphome_config.py && esphome compile esphome/.install-esp32.yaml
 ```
 
 Only the protocol code has automated tests. Verify everything else on hardware: the logs, the BLE
-connection and the Home Assistant entities. CI runs the host tests and compiles both configurations.
+connection and the Home Assistant entities. CI runs the host tests and compiles every configuration.
 
 ## Pull requests
 
