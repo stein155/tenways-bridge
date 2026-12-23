@@ -26,8 +26,8 @@ esphome logs esphome/dev.yaml                           # live logs over WiFi
 python3 installer/local_esphome_config.py && esphome compile esphome/.install-esp32.yaml
 ```
 
-Only the protocol code has automated tests. Verify everything else on hardware: the logs, the BLE
-connection and the Home Assistant entities. CI runs the host tests and compiles every configuration.
+The host tests cover the protocol code and the BLE hub, against simulated displays. Verify the rest on
+hardware: the logs, the BLE connection and the Home Assistant entities. CI runs the host tests and compiles every configuration.
 
 ## Pull requests
 

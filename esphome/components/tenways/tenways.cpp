@@ -20,13 +20,12 @@ static constexpr uint32_t STATIC_REQUEST_INTERVAL_MS = 15000;
 // Serial number, firmware and power are asked for at most this often per
 // connection; a display that does not know one of them never answers.
 static constexpr uint8_t STATIC_REQUEST_ATTEMPTS = 4;
-// Writes are spaced like the Tenways app's write queue.
-static constexpr uint32_t TX_SPACING_MS = 150;
 // Reconnect when a connected display goes quiet; before its first frame it gets
-// time to try the encryption handshake and the other request layouts.
+// time to try the encryption handshake and the other request layouts. With slow
+// polls it takes this many unanswered ones.
 static constexpr uint32_t DATA_TIMEOUT_MS = 15000;
+static constexpr uint32_t DATA_TIMEOUT_POLLS = 3;
 static constexpr uint32_t FIRST_DATA_TIMEOUT_MS = 30000;
-static constexpr uint32_t LIGHT_CONFIRM_WINDOW_MS = 2000;
 static constexpr uint32_t CCCD_CONFIRM_TIMEOUT_MS = 1000;
 // The scan is off for every bike while one is being set up, so a setup that
 // hangs is given up after this long.
@@ -35,14 +34,14 @@ static constexpr uint32_t SETUP_TIMEOUT_MS = 20000;
 // DEBUG so a default log shows it, the rest at VERBOSE.
 static constexpr uint32_t DEBUG_LOGGED = 20;
 static constexpr uint32_t KM_SUMMARY_INTERVAL_MS = 30000;
-static constexpr uint8_t KM_SWITCH_AFTER_POLLS = 5;
-static constexpr uint32_t HANDSHAKE_TIMEOUT_MS = 2000;
 // Like the Tenways app, reconnect once the display answers with a second error.
 static constexpr uint32_t KM_AT_REPLIES_BEFORE_RECONNECT = 2;
 static constexpr size_t MAX_FRAME_LEN = 256;
-// A CGO600 that sends no data this long after polling started gets the
-// encryption handshake (variants) or the requests of older app versions.
-static constexpr uint32_t NUS_FALLBACK_AFTER_MS = 5000;
+// A display that sends no data for this long is asked in another way.
+static constexpr uint32_t FALLBACK_AFTER_MS = 5000;
+// The notifications of one frame follow each other closely: after a pause, a
+// frame that is still incomplete never was one.
+static constexpr uint32_t PARTIAL_FRAME_TIMEOUT_MS = 500;
 static constexpr size_t MAX_LOGGED_BYTES = 128;  // fits a full status frame
 // Bump when protocol::BikeState changes layout; older data is then ignored.
 static constexpr uint32_t LAST_STATE_MAGIC = 0x43475303;
@@ -91,45 +90,41 @@ void TenwaysComponent::dump_config() {
     ESP_LOGCONFIG(TAG, "Tenways bike:");
     for (const auto &name : this->device_names_)
         ESP_LOGCONFIG(TAG, "  Device name: %s", name.c_str());
+    if (this->only_address_ != 0)
+        ESP_LOGCONFIG(TAG, "  MAC address: %012llX", (unsigned long long) this->only_address_);
     ESP_LOGCONFIG(TAG, "  Poll interval: %u ms", (unsigned) this->poll_interval_ms_);
-    LOG_SENSOR("  ", "Battery", this->battery_sensor_);
-    LOG_SENSOR("  ", "Speed", this->speed_sensor_);
-    LOG_SENSOR("  ", "Max speed", this->max_speed_sensor_);
-    LOG_SENSOR("  ", "Avg speed", this->avg_speed_sensor_);
-    LOG_SENSOR("  ", "Trip distance", this->trip_distance_sensor_);
-    LOG_SENSOR("  ", "Trip duration", this->trip_duration_sensor_);
-    LOG_SENSOR("  ", "Remaining range", this->remaining_range_sensor_);
-    LOG_SENSOR("  ", "Odometer", this->odometer_sensor_);
-    LOG_SENSOR("  ", "Power", this->power_sensor_);
-    LOG_TEXT_SENSOR("  ", "Serial number", this->serial_number_text_sensor_);
-    LOG_TEXT_SENSOR("  ", "Firmware version", this->firmware_version_text_sensor_);
-    LOG_TEXT_SENSOR("  ", "BLE status", this->ble_status_text_sensor_);
-    LOG_SWITCH("  ", "Light", this->light_switch_);
+    this->log_entities_();
 }
 
-bool TenwaysComponent::matches_(const espbt::ESPBTDevice &device) {
+// Returns the bike when this block may connect to it. The pointer stays valid
+// until the next call.
+const TenwaysComponent::KnownBike *TenwaysComponent::match_(const espbt::ESPBTDevice &device) {
     const uint64_t address = device.address_uint64();
-    const bool known = std::find(std::begin(this->known_addresses_), std::end(this->known_addresses_), address) !=
-                       std::end(this->known_addresses_);
+    if (this->only_address_ != 0 && address != this->only_address_)
+        return nullptr;
+    auto *known = std::find_if(std::begin(this->known_bikes_), std::end(this->known_bikes_),
+                               [address](const KnownBike &bike) { return bike.address == address; });
+    const bool is_known = known != std::end(this->known_bikes_);
     for (const auto &name : this->device_names_) {
         if (!contains_ignore_case(device.get_name(), name))
             continue;
-        if (!known) {
-            this->known_addresses_[this->known_address_next_] = address;
-            this->known_address_next_ = (this->known_address_next_ + 1) % MAX_KNOWN_ADDRESSES;
+        if (!is_known) {
+            known = &this->known_bikes_[this->next_known_bike_];
+            this->next_known_bike_ = (this->next_known_bike_ + 1) % MAX_KNOWN_BIKES;
         }
-        return true;
+        *known = {address, device.get_name()};
+        return known;
     }
     // The bike sometimes omits its name. Its service alone would also match
     // other people's bikes and unrelated devices, so only an address this
     // block matched by name before is taken.
-    if (!device.get_name().empty() || !known)
-        return false;
+    if (!device.get_name().empty() || !is_known)
+        return nullptr;
     for (const auto &uuid : device.get_service_uuids()) {
         if (uuid == NUS_SERVICE_UUID || uuid == KM_SERVICE_UUID)
-            return true;
+            return known;
     }
-    return false;
+    return nullptr;
 }
 
 bool TenwaysComponent::claimed_by_other_(uint64_t address) const {
@@ -144,13 +139,15 @@ bool TenwaysComponent::claimed_by_other_(uint64_t address) const {
 
 bool TenwaysComponent::parse_device(const espbt::ESPBTDevice &device) {
     // Before the GATT client is registered, connect() would only be rejected.
-    if (this->gattc_if_ == ESP_GATT_IF_NONE || this->state() != espbt::ClientState::IDLE || !this->matches_(device) ||
-        this->claimed_by_other_(device.address_uint64()))
+    if (this->gattc_if_ == ESP_GATT_IF_NONE || this->state() != espbt::ClientState::IDLE)
+        return false;
+    const KnownBike *bike = this->match_(device);
+    if (bike == nullptr || this->claimed_by_other_(bike->address))
         return false;
 
     char address[espbt::ESPBTDevice::MAC_ADDRESS_PRETTY_BUFFER_SIZE];
-    ESP_LOGI(TAG, "Found bike '%s' [%s], connecting", device.get_name().c_str(), device.address_str_to(address));
-    this->bike_name_ = device.get_name();
+    ESP_LOGI(TAG, "Found bike '%s' [%s], connecting", bike->name.c_str(), device.address_str_to(address));
+    this->bike_name_ = bike->name;
     this->set_address(device.address_uint64());
     this->set_remote_addr_type(device.get_address_type());
     this->set_state(espbt::ClientState::DISCOVERED);
@@ -182,8 +179,6 @@ void TenwaysComponent::connect() {
         if (this->phase_ == Phase::POLLING || this->state() == espbt::ClientState::IDLE)
             return;
         ESP_LOGW(TAG, "Connection setup took longer than %u s, giving up", (unsigned) (SETUP_TIMEOUT_MS / 1000));
-        // Release the scan now; the disconnect can take a while to complete.
-        bike_scan_v2::end_setup(this);
         this->disconnect();
     });
 }
@@ -249,59 +244,10 @@ bool TenwaysComponent::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_
                 ESP_LOGW(TAG, "Bike rejected a write (status=0x%02X)", param->write.status);
             break;
 
-        case ESP_GATTC_NOTIFY_EVT: {
-            if (param->notify.handle != this->tx_handle_)
-                break;
-            auto &stats = this->link_stats_;
-            const uint8_t *data = param->notify.value;
-            size_t len = param->notify.value_len;
-            ++stats.notifications;
-            stats.notification_bytes += len;
-            this->log_bytes_("RX", param->notify.handle, data, len, stats.notifications <= DEBUG_LOGGED);
-            // An error reply is no data from the bike: it leaves the data
-            // watchdog running.
-            if (is_at_reply(data, len)) {
-                this->handle_at_reply_(data, len);
-                break;
-            }
-            if (this->handle_enc_handshake_reply_(data, len)) {
-                this->last_rx_ms_ = millis();
-                break;
-            }
-            if (!this->enc_session_.active()) {
-                this->handle_frames_(data, len);
-                break;
-            }
-            // A packet that does not fit the MTU spans several notifications.
-            const uint32_t skipped_before = this->enc_packets_.skipped_bytes();
-            while (len > 0) {
-                const size_t taken = this->enc_packets_.feed(data, len);
-                if (taken == 0)
-                    break;
-                data += taken;
-                len -= taken;
-                const uint8_t *packet;
-                size_t packet_len;
-                while ((packet = this->enc_packets_.next(packet_len)) != nullptr) {
-                    uint8_t plain[MAX_FRAME_LEN];
-                    const size_t plain_len = this->enc_session_.unwrap(packet, packet_len, plain, sizeof(plain));
-                    if (plain_len == 0) {
-                        ++stats.undecryptable;
-                        ESP_LOGW(TAG, "Could not decrypt a packet (%u this connection)",
-                                 (unsigned) stats.undecryptable);
-                        continue;
-                    }
-                    this->log_bytes_("RX decrypted", param->notify.handle, plain, plain_len,
-                                     stats.notifications <= DEBUG_LOGGED);
-                    this->handle_frames_(plain, plain_len);
-                }
-            }
-            if (this->enc_packets_.skipped_bytes() != skipped_before) {
-                ESP_LOGD(TAG, "Skipped bytes outside a packet (%u this connection)",
-                         (unsigned) this->enc_packets_.skipped_bytes());
-            }
+        case ESP_GATTC_NOTIFY_EVT:
+            if (param->notify.handle == this->tx_handle_)
+                this->handle_notification_(param->notify.value, param->notify.value_len);
             break;
-        }
 
         case ESP_GATTC_DISCONNECT_EVT:
         case ESP_GATTC_CLOSE_EVT:
@@ -313,6 +259,62 @@ bool TenwaysComponent::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_
             break;
     }
     return true;
+}
+
+void TenwaysComponent::handle_notification_(const uint8_t *data, size_t len) {
+    const uint32_t now = millis();
+    auto &stats = this->link_stats_;
+    ++stats.notifications;
+    stats.notification_bytes += len;
+    this->log_bytes_("RX", this->tx_handle_, data, len, stats.notifications <= DEBUG_LOGGED);
+    if (now - this->last_notification_ms_ >= PARTIAL_FRAME_TIMEOUT_MS) {
+        this->parser_.drop_partial();
+        this->km_parser_.drop_partial();
+        this->enc_packets_.drop_partial();
+    }
+    this->last_notification_ms_ = now;
+    // An error reply is no data from the bike: it leaves the data watchdog
+    // running.
+    if (is_at_reply(data, len)) {
+        this->handle_at_reply_(data, len);
+    } else if (this->handle_handshake_reply_(data, len)) {
+        this->last_rx_ms_ = now;
+    } else if (this->enc_session_.active()) {
+        this->handle_packets_(data, len);
+    } else {
+        this->handle_frames_(data, len);
+    }
+}
+
+// Decrypts the packets of an encrypted session. One that does not fit the MTU
+// spans several notifications.
+void TenwaysComponent::handle_packets_(const uint8_t *data, size_t len) {
+    auto &stats = this->link_stats_;
+    const uint32_t skipped_before = this->enc_packets_.skipped_bytes();
+    while (len > 0) {
+        const size_t taken = this->enc_packets_.feed(data, len);
+        if (taken == 0)
+            break;
+        data += taken;
+        len -= taken;
+        const uint8_t *packet;
+        size_t packet_len;
+        while ((packet = this->enc_packets_.next(packet_len)) != nullptr) {
+            uint8_t plain[MAX_FRAME_LEN];
+            const size_t plain_len = this->enc_session_.unwrap(packet, packet_len, plain, sizeof(plain));
+            if (plain_len == 0) {
+                ++stats.undecryptable;
+                ESP_LOGW(TAG, "Could not decrypt a packet (%u this connection)", (unsigned) stats.undecryptable);
+                continue;
+            }
+            this->log_bytes_("RX decrypted", this->tx_handle_, plain, plain_len, stats.notifications <= DEBUG_LOGGED);
+            this->handle_frames_(plain, plain_len);
+        }
+    }
+    if (this->enc_packets_.skipped_bytes() != skipped_before) {
+        ESP_LOGD(TAG, "Skipped bytes outside a packet (%u this connection)",
+                 (unsigned) this->enc_packets_.skipped_bytes());
+    }
 }
 
 // Parses the display's frames, decrypted where needed. Only a frame that
@@ -351,7 +353,7 @@ void TenwaysComponent::handle_frames_(const uint8_t *data, size_t len) {
             this->got_data_ = true;
         }
         this->last_state_dirty_ = true;
-        this->publish_state_();
+        this->publish_state_(this->state_);
     }
 }
 
@@ -367,9 +369,7 @@ void TenwaysComponent::on_services_ready_() {
         rx = this->get_characteristic(NUS_SERVICE_UUID, NUS_RX_UUID);
     } else if (this->get_service(KM_SERVICE_UUID) != nullptr) {
         this->transport_ = Transport::KING_METER;
-        this->km_profile_ = &protocol::km::profile_for(this->bike_name_.c_str());
-        this->km_parser_.set_profile(this->km_profile_);
-        this->km_write_with_response_ = this->km_profile_->write_with_response || this->name_wants_response_();
+        this->set_km_profile_(protocol::km::profile_for(this->bike_name_.c_str()));
         tx = this->get_characteristic(KM_SERVICE_UUID, KM_NOTIFY_UUID);
         rx = this->get_characteristic(KM_SERVICE_UUID, KM_WRITE_UUID);
     }
@@ -392,6 +392,12 @@ void TenwaysComponent::on_services_ready_() {
         ESP_LOGW(TAG, "register_for_notify failed: %d", err);
         this->disconnect();
     }
+}
+
+void TenwaysComponent::set_km_profile_(const protocol::km::Profile &profile) {
+    this->km_profile_ = &profile;
+    this->km_parser_.set_profile(&profile);
+    this->km_write_with_response_ = profile.write_with_response || this->name_wants_response_();
 }
 
 void TenwaysComponent::log_bytes_(const char *what, uint16_t handle, const uint8_t *data, size_t len, bool debug) {
@@ -438,30 +444,19 @@ void TenwaysComponent::log_services_() {
 void TenwaysComponent::loop() {
     BLEClientBase::loop();
 
-    const uint32_t now = millis();
-    this->flush_tx_(now);
     // Until the close event resets the session, a disconnect is in progress.
     if (!this->connected())
         return;
+    const uint32_t now = millis();
+    this->flush_tx_(now);
     if (this->phase_ == Phase::HANDSHAKE) {
         this->run_handshake_(now);
     } else if (this->phase_ == Phase::POLLING) {
-        if (this->transport_ != Transport::NUS && now - this->last_km_summary_ >= KM_SUMMARY_INTERVAL_MS)
+        if (this->transport_ == Transport::KING_METER && now - this->last_km_summary_ >= KM_SUMMARY_INTERVAL_MS)
             this->log_km_summary_();
-        if (this->transport_ == Transport::NUS && !this->got_data_ &&
-            now - this->polling_started_ms_ >= NUS_FALLBACK_AFTER_MS) {
-            if (this->is_nus_variant_() && this->enc_handshake_ == EncHandshake::NONE) {
-                ESP_LOGI(TAG, "No data from the bike yet, trying the encryption handshake");
-                this->start_encryption_(now);
-            } else if (!this->is_nus_variant_() && !this->nus_legacy_) {
-                ESP_LOGI(TAG, "No data from the bike yet, trying the requests of older app versions");
-                this->nus_legacy_ = true;
-                this->write_(protocol::BOOTSTRAP_CMD_2);
-                this->write_(protocol::BOOTSTRAP_CMD_3);
-            }
-        }
         const uint32_t quiet_ms = now - this->last_rx_ms_;
-        if (quiet_ms >= (this->got_data_ ? DATA_TIMEOUT_MS : FIRST_DATA_TIMEOUT_MS)) {
+        const uint32_t data_timeout_ms = std::max(DATA_TIMEOUT_MS, DATA_TIMEOUT_POLLS * this->poll_interval_ms_);
+        if (quiet_ms >= (this->got_data_ ? data_timeout_ms : FIRST_DATA_TIMEOUT_MS)) {
             ESP_LOGW(TAG, "No data from the bike for %u s, reconnecting", (unsigned) (quiet_ms / 1000));
             this->disconnect();
             return;
@@ -470,6 +465,9 @@ void TenwaysComponent::loop() {
             this->save_last_state_();
         // Frames queued during the encryption handshake would go out in plain text.
         if (this->encryption_pending_(now))
+            return;
+        this->try_fallbacks_(now);
+        if (this->handshake_.waiting())
             return;
 #ifdef USE_TIME
         this->sync_clock_();
@@ -480,7 +478,7 @@ void TenwaysComponent::loop() {
         }
         if (this->static_requests_ < STATIC_REQUEST_ATTEMPTS && this->static_fields_missing_() &&
             now - this->last_static_request_ >= STATIC_REQUEST_INTERVAL_MS)
-            this->request_static_fields_();
+            this->request_static_fields_(now);
     }
 }
 
@@ -495,8 +493,7 @@ void TenwaysComponent::run_handshake_(uint32_t now) {
     if ((int32_t) (now - this->next_step_at_) < 0)
         return;
 
-    if (this->transport_ == Transport::KING_METER && this->km_profile_->try_encryption &&
-        this->enc_handshake_ == EncHandshake::NONE) {
+    if (this->transport_ == Transport::KING_METER && this->km_profile_->try_encryption && !this->handshake_.tried()) {
         this->start_encryption_(now);
         return;
     }
@@ -519,84 +516,71 @@ bool TenwaysComponent::is_nus_variant_() const {
 }
 
 void TenwaysComponent::start_encryption_(uint32_t now) {
-    namespace km = protocol::km;
-    esp_fill_random(this->enc_app_random_, sizeof(this->enc_app_random_));
-    uint8_t frame[protocol::HANDSHAKE_VALUE_LEN + 9];
-    size_t len;
-    if (this->transport_ == Transport::KING_METER) {
-        len = km::build_write(frame, protocol::KEY_HANDSHAKE_RANDOM, this->enc_app_random_,
-                              sizeof(this->enc_app_random_), this->km_profile_->crc_low_first);
-        this->enc_write_with_response_ = true;
-    } else {
-        len = protocol::build_write(frame, protocol::KEY_HANDSHAKE_RANDOM, this->enc_app_random_,
-                                    sizeof(this->enc_app_random_));
-    }
+    // Requests still queued would go out in plain text and only get errors.
+    this->write_queue_.clear();
+    const bool king_meter = this->transport_ == Transport::KING_METER;
+    uint8_t app_random[protocol::HANDSHAKE_VALUE_LEN];
+    esp_fill_random(app_random, sizeof(app_random));
+    uint8_t request[protocol::Handshake::MAX_REQUEST_LEN];
+    const size_t len = this->handshake_.start({king_meter, king_meter && this->km_profile_->crc_low_first}, app_random,
+                                              this->link_stats_.requests == 0, now, request);
     ESP_LOGD(TAG, "Starting the encryption handshake");
-    this->enc_handshake_ = EncHandshake::WAIT_RANDOM;
-    this->enc_deadline_ = now + HANDSHAKE_TIMEOUT_MS;
-    if (!this->send_frame_(frame, len))
+    if (!this->send_frame_(request, len))
         ESP_LOGW(TAG, "Handshake write failed");
 }
 
-// True while the handshake waits for the display; gives up at the deadline.
+// The handshake ended, with a session or without. When it interrupted the
+// polling, the display never answered the static fields asked before it.
+void TenwaysComponent::after_handshake_(uint32_t now) {
+    if (this->phase_ != Phase::POLLING)
+        return;
+    this->static_requests_ = 0;
+    this->request_static_fields_(now);
+}
+
+// True while the handshake waits for the display; gives up at its timeout.
 bool TenwaysComponent::encryption_pending_(uint32_t now) {
-    if (this->enc_handshake_ != EncHandshake::WAIT_RANDOM && this->enc_handshake_ != EncHandshake::WAIT_IV)
-        return false;
-    if ((int32_t) (now - this->enc_deadline_) < 0)
-        return true;
-    ESP_LOGI(TAG, "No reply to the encryption handshake, continuing unencrypted");
-    this->enc_write_with_response_ = false;
-    this->enc_handshake_ = EncHandshake::DONE;
-    return false;
+    if (this->handshake_.check_timeout(now)) {
+        ESP_LOGI(TAG, "No reply to the encryption handshake, continuing unencrypted");
+        this->after_handshake_(now);
+    }
+    return this->handshake_.waiting();
 }
 
 // Consumes the display's handshake replies: its random, then the IV.
-bool TenwaysComponent::handle_enc_handshake_reply_(const uint8_t *data, size_t len) {
-    namespace km = protocol::km;
-    const bool nus = this->transport_ == Transport::NUS;
-    if (this->enc_handshake_ == EncHandshake::WAIT_RANDOM) {
-        const uint8_t *device_random =
-            nus ? protocol::nus_handshake_value(data, len, protocol::FRAME_WRITE, protocol::KEY_HANDSHAKE_RANDOM)
-                : protocol::km_handshake_value(data, len, km::TYPE_WRITE, protocol::KEY_HANDSHAKE_RANDOM);
-        if (device_random == nullptr)
+bool TenwaysComponent::handle_handshake_reply_(const uint8_t *data, size_t len) {
+    using Event = protocol::Handshake::Event;
+    const uint32_t now = millis();
+    switch (this->handshake_.handle(data, len, now, this->enc_session_)) {
+        case Event::NONE:
             return false;
-        if (!protocol::derive_session_key(this->enc_app_random_, device_random, this->enc_session_key_)) {
-            ESP_LOGW(TAG, "Deriving the session key failed, continuing unencrypted");
-            this->enc_write_with_response_ = false;
-            this->enc_handshake_ = EncHandshake::DONE;
+        case Event::IV_NEEDED: {
+            ESP_LOGD(TAG, "Got the display's random, requesting the IV");
+            uint8_t request[protocol::Handshake::MAX_REQUEST_LEN];
+            if (!this->send_frame_(request, this->handshake_.iv_request(request)))
+                ESP_LOGW(TAG, "IV request failed");
             return true;
         }
-        ESP_LOGD(TAG, "Got the display's random, requesting the IV");
-        static const uint8_t IV_KEYS[] = {protocol::KEY_HANDSHAKE_IV};
-        this->enc_handshake_ = EncHandshake::WAIT_IV;
-        this->enc_deadline_ = millis() + HANDSHAKE_TIMEOUT_MS;
-        const bool ok =
-            nus ? this->write_nus_read_(IV_KEYS, sizeof(IV_KEYS)) : this->write_km_read_(IV_KEYS, sizeof(IV_KEYS));
-        if (!ok)
-            ESP_LOGW(TAG, "IV request failed");
-        return true;
-    }
-    if (this->enc_handshake_ == EncHandshake::WAIT_IV) {
-        const uint8_t *iv =
-            nus ? protocol::nus_handshake_value(data, len, protocol::FRAME_START, protocol::KEY_HANDSHAKE_IV)
-                : protocol::km_handshake_value(data, len, km::TYPE_READ, protocol::KEY_HANDSHAKE_IV);
-        if (iv == nullptr)
-            return false;
-        this->enc_session_.start(this->enc_session_key_, iv);
-        this->enc_packets_.reset();
-        this->enc_handshake_ = EncHandshake::DONE;
-        ESP_LOGI(TAG, "Encrypted session established");
-        return true;
+        case Event::ESTABLISHED:
+            // What came before the session is not part of it.
+            this->parser_.drop_partial();
+            this->km_parser_.drop_partial();
+            this->enc_packets_.reset();
+            ESP_LOGI(TAG, "Encrypted session established");
+            this->after_handshake_(now);
+            return true;
+        case Event::FAILED:
+            ESP_LOGW(TAG, "Deriving the session key failed, continuing unencrypted");
+            this->after_handshake_(now);
+            return true;
     }
     return false;
 }
 
 void TenwaysComponent::handle_at_reply_(const uint8_t *data, size_t len) {
-    // A display that does not expect the handshake can reject it like this.
-    if (this->enc_handshake_ == EncHandshake::WAIT_RANDOM) {
-        ESP_LOGI(TAG, "Display rejected the encryption handshake, continuing unencrypted");
-        this->enc_write_with_response_ = false;
-        this->enc_handshake_ = EncHandshake::DONE;
+    if (this->handshake_.waiting()) {
+        if (this->handshake_.handle_error())
+            ESP_LOGI(TAG, "Display rejected the encryption handshake, continuing unencrypted");
         return;
     }
     char text[48];
@@ -608,7 +592,7 @@ void TenwaysComponent::handle_at_reply_(const uint8_t *data, size_t len) {
     ESP_LOGW(TAG, "Display reported an error: %s (%u this connection)", text, (unsigned) count);
     // Encrypted displays report this error until the handshake has run.
     const bool may_need_encryption = this->is_nus_variant_() || this->transport_ == Transport::KING_METER;
-    if (may_need_encryption && this->enc_handshake_ == EncHandshake::NONE && this->phase_ == Phase::POLLING) {
+    if (may_need_encryption && !this->handshake_.tried() && this->phase_ == Phase::POLLING) {
         this->start_encryption_(millis());
         return;
     }
@@ -619,11 +603,11 @@ void TenwaysComponent::handle_at_reply_(const uint8_t *data, size_t len) {
 }
 
 void TenwaysComponent::finish_handshake_(uint32_t now) {
-    this->request_static_fields_();
+    this->request_static_fields_(now);
     this->phase_ = Phase::POLLING;
     this->last_poll_ = now;
     this->last_km_summary_ = now;
-    this->polling_started_ms_ = now;
+    this->fallback_from_ms_ = now;
     this->last_rx_ms_ = now;
     ESP_LOGI(TAG, "Handshake complete, polling every %u ms", (unsigned) this->poll_interval_ms_);
     this->update_ble_status_();
@@ -640,10 +624,10 @@ bool TenwaysComponent::static_fields_missing_() const {
            (this->transport_ == Transport::NUS && !this->power_seen_);
 }
 
-void TenwaysComponent::request_static_fields_() {
+void TenwaysComponent::request_static_fields_(uint32_t now) {
     if (this->static_requests_ >= STATIC_REQUEST_ATTEMPTS)
         return;
-    this->last_static_request_ = millis();
+    this->last_static_request_ = now;
     ++this->static_requests_;
     bool ok;
     if (this->transport_ == Transport::KING_METER) {
@@ -662,34 +646,41 @@ void TenwaysComponent::request_static_fields_() {
         ESP_LOGW(TAG, "Static field request failed");
 }
 
+// A display that sends no data may expect the encryption handshake, or another
+// kind of request, for example when its name picked the wrong profile or it
+// advertises none. Each is tried once per connection; after that the polls go on
+// until the data watchdog reconnects.
+void TenwaysComponent::try_fallbacks_(uint32_t now) {
+    if (this->got_data_ || this->enc_session_.active() || now - this->fallback_from_ms_ < FALLBACK_AFTER_MS)
+        return;
+    const bool king_meter = this->transport_ == Transport::KING_METER;
+    // A display that sends frames or errors understands the requests.
+    if (king_meter && (this->km_parser_.frames() != 0 || this->link_stats_.at_replies != 0))
+        return;
+    this->fallback_from_ms_ = now;
+    if (!this->handshake_.tried() && (king_meter || this->is_nus_variant_())) {
+        ESP_LOGI(TAG, "No data from the bike yet, trying the encryption handshake");
+        this->start_encryption_(now);
+    } else if (king_meter && !this->km_alternative_tried_) {
+        this->km_alternative_tried_ = true;
+        this->set_km_profile_(protocol::km::alternative_to(*this->km_profile_));
+        ESP_LOGI(TAG, "No data from the bike yet, trying the %s layout", this->km_profile_->name);
+        this->request_static_fields_(now);
+    } else if (!king_meter && !this->is_nus_variant_() && !this->nus_legacy_) {
+        this->nus_legacy_ = true;
+        ESP_LOGI(TAG, "No data from the bike yet, trying the requests of older app versions");
+        this->send_frame_(protocol::BOOTSTRAP_CMD_2.data, protocol::BOOTSTRAP_CMD_2.len);
+        this->send_frame_(protocol::BOOTSTRAP_CMD_3.data, protocol::BOOTSTRAP_CMD_3.len);
+    }
+}
+
 void TenwaysComponent::poll_() {
     bool ok;
     if (this->transport_ == Transport::KING_METER) {
-        // A silent display may expect the encryption handshake, or requests in
-        // the other CRC order, for example when its name picked the wrong
-        // profile or it advertises none. Try the handshake first, then the
-        // other layout, each once per connection; after that the polls go on
-        // until the data watchdog reconnects.
-        const bool fallback_left = this->enc_handshake_ == EncHandshake::NONE || !this->km_alternative_tried_;
-        if (fallback_left && this->km_parser_.frames() == 0 && !this->enc_session_.active() &&
-            this->link_stats_.at_replies == 0 && ++this->km_unanswered_polls_ > KM_SWITCH_AFTER_POLLS) {
-            this->km_unanswered_polls_ = 0;
-            if (this->enc_handshake_ == EncHandshake::NONE) {
-                ESP_LOGI(TAG, "No reply from the bike, trying the encryption handshake");
-                this->start_encryption_(millis());
-                return;
-            }
-            this->km_alternative_tried_ = true;
-            this->km_profile_ = &protocol::km::alternative_to(*this->km_profile_);
-            this->km_parser_.set_profile(this->km_profile_);
-            this->km_write_with_response_ = this->km_profile_->write_with_response || this->name_wants_response_();
-            ESP_LOGI(TAG, "No reply from the bike, trying the %s layout", this->km_profile_->name);
-            this->request_static_fields_();
-        }
         ok = this->write_km_read_(this->km_profile_->status_keys, this->km_profile_->status_count);
     } else {
         if (this->nus_legacy_) {
-            ok = this->write_(protocol::READ_DATA_CMD);
+            ok = this->send_frame_(protocol::READ_DATA_CMD.data, protocol::READ_DATA_CMD.len);
         } else {
             // The status read of the Tenways app 2.18.0, which the CGO600 PLUS
             // gets with its power; so does any CGO600 that reported power.
@@ -704,70 +695,63 @@ void TenwaysComponent::poll_() {
 }
 
 bool TenwaysComponent::write_nus_read_(const uint8_t *fields, uint8_t count) {
-    uint8_t cmd[MAX_WRITE_LEN];
+    uint8_t cmd[WriteQueue::MAX_FRAME_LEN];
     if (count + 5u > sizeof(cmd))
         return false;
     return this->send_frame_(cmd, protocol::build_request(cmd, fields, count));
 }
 
 bool TenwaysComponent::write_km_read_(const uint8_t *keys, uint8_t count) {
-    uint8_t cmd[MAX_WRITE_LEN];
+    uint8_t cmd[WriteQueue::MAX_FRAME_LEN];
     if (count + protocol::km::OVERHEAD + 1 > sizeof(cmd))
         return false;
     return this->send_frame_(cmd, protocol::km::build_read(cmd, keys, count, this->km_profile_->crc_low_first));
 }
 
+// Encrypted King Meter displays are written with response, as the Tenways app
+// does from the handshake on.
+bool TenwaysComponent::write_with_response_() const {
+    return this->km_write_with_response_ ||
+           (this->transport_ == Transport::KING_METER && (this->handshake_.waiting() || this->enc_session_.active()));
+}
+
+// Queues a frame, encrypted when the session is.
 bool TenwaysComponent::send_frame_(const uint8_t *frame, size_t len) {
     if (!this->enc_session_.active())
-        return this->write_(frame, len, this->enc_write_with_response_ || this->km_write_with_response_);
-    uint8_t packet[MAX_WRITE_LEN];
+        return this->write_(frame, len);
+    uint8_t packet[WriteQueue::MAX_FRAME_LEN];
     const size_t packet_len = this->enc_session_.wrap(frame, len, packet, sizeof(packet));
     if (packet_len == 0)
         return false;
     this->log_bytes_("TX plain", this->rx_handle_, frame, len, this->link_stats_.requests < DEBUG_LOGGED);
-    return this->write_(packet, packet_len, this->enc_write_with_response_ || this->km_write_with_response_);
+    return this->write_(packet, packet_len);
 }
 
-bool TenwaysComponent::write_(const protocol::Command &cmd) {
-    return this->write_(cmd.data, cmd.len);
-}
-
-// Queues a frame; flush_tx_() sends it. Returns false when the bike is not
-// connected or the queue is full.
-bool TenwaysComponent::write_(const uint8_t *data, size_t len, bool with_response) {
-    if (this->rx_handle_ == 0 || !this->connected() || len > MAX_WRITE_LEN || this->tx_count_ == TX_QUEUE_SIZE)
-        return false;
-    auto &frame = this->tx_queue_[(this->tx_head_ + this->tx_count_) % TX_QUEUE_SIZE];
-    memcpy(frame.data, data, len);
-    frame.len = len;
-    frame.with_response = with_response;
-    ++this->tx_count_;
-    return true;
+// Queues bytes for flush_tx_(). Returns false when the bike is not connected or
+// the queue is full.
+bool TenwaysComponent::write_(const uint8_t *data, size_t len) {
+    return this->rx_handle_ != 0 && this->connected() &&
+           this->write_queue_.push(data, len, this->write_with_response_());
 }
 
 void TenwaysComponent::flush_tx_(uint32_t now) {
-    if (this->tx_count_ == 0 || now - this->last_tx_ms_ < TX_SPACING_MS)
+    auto *frame = this->write_queue_.pop(now);
+    if (frame == nullptr)
         return;
-    auto &frame = this->tx_queue_[this->tx_head_];
-    this->tx_head_ = (this->tx_head_ + 1) % TX_QUEUE_SIZE;
-    --this->tx_count_;
-    if (this->rx_handle_ == 0 || !this->connected())
-        return;
-    this->last_tx_ms_ = now;
     // Write without response like the apps unless asked otherwise; fall back
     // to with-response.
-    esp_err_t err = esp_ble_gattc_write_char(this->gattc_if_, this->conn_id_, this->rx_handle_, frame.len, frame.data,
-                                             frame.with_response ? ESP_GATT_WRITE_TYPE_RSP : ESP_GATT_WRITE_TYPE_NO_RSP,
-                                             ESP_GATT_AUTH_REQ_NONE);
-    if (err != ESP_OK && !frame.with_response) {
-        err = esp_ble_gattc_write_char(this->gattc_if_, this->conn_id_, this->rx_handle_, frame.len, frame.data,
+    esp_err_t err = esp_ble_gattc_write_char(
+        this->gattc_if_, this->conn_id_, this->rx_handle_, frame->len, frame->data,
+        frame->with_response ? ESP_GATT_WRITE_TYPE_RSP : ESP_GATT_WRITE_TYPE_NO_RSP, ESP_GATT_AUTH_REQ_NONE);
+    if (err != ESP_OK && !frame->with_response) {
+        err = esp_ble_gattc_write_char(this->gattc_if_, this->conn_id_, this->rx_handle_, frame->len, frame->data,
                                        ESP_GATT_WRITE_TYPE_RSP, ESP_GATT_AUTH_REQ_NONE);
     }
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "Write failed: %d", err);
     } else {
         ++this->link_stats_.requests;
-        this->log_bytes_("TX", this->rx_handle_, frame.data, frame.len, this->link_stats_.requests <= DEBUG_LOGGED);
+        this->log_bytes_("TX", this->rx_handle_, frame->data, frame->len, this->link_stats_.requests <= DEBUG_LOGGED);
     }
 }
 
@@ -790,9 +774,7 @@ bool TenwaysComponent::set_light(bool on) {
         return false;
     }
     ESP_LOGD(TAG, "Light %s", on ? "on" : "off");
-    this->light_pending_ = true;
-    this->light_pending_on_ = on;
-    this->light_pending_until_ = millis() + LIGHT_CONFIRM_WINDOW_MS;
+    this->expect_light_(on);
     // Poll right away so the bike's confirmation arrives quickly.
     this->last_poll_ = millis() - this->poll_interval_ms_;
     return true;
@@ -838,7 +820,7 @@ void TenwaysComponent::sync_clock_() {
 #endif
 
 void TenwaysComponent::reset_session_() {
-    if (this->transport_ != Transport::NUS && this->transport_ != Transport::NONE && this->phase_ != Phase::IDLE)
+    if (this->transport_ == Transport::KING_METER && this->phase_ != Phase::IDLE)
         this->log_km_summary_();
     if (this->phase_ == Phase::POLLING) {
         // Keep the last readings, but a speed from before the bike left is no
@@ -847,7 +829,7 @@ void TenwaysComponent::reset_session_() {
             this->state_.speed_kmh = 0;
         if (this->state_.power_w > 0)
             this->state_.power_w = 0;
-        this->publish_state_();
+        this->publish_state_(this->state_);
         this->last_state_dirty_ = true;
         this->save_last_state_();
         global_preferences->sync();  // disconnects are rare; do not wait for the periodic flush
@@ -855,29 +837,26 @@ void TenwaysComponent::reset_session_() {
     this->phase_ = Phase::IDLE;
     this->transport_ = Transport::NONE;
     this->km_profile_ = nullptr;
-    this->km_unanswered_polls_ = 0;
     this->km_alternative_tried_ = false;
     this->power_seen_ = false;
     this->nus_legacy_ = false;
     this->static_requests_ = 0;
-    this->tx_count_ = 0;
+    this->write_queue_.clear();
     this->last_rx_ms_ = 0;
+    this->last_notification_ms_ = 0;
     this->got_data_ = false;
 #ifdef USE_TIME
     this->clock_set_ = false;
 #endif
-    this->light_pending_ = false;
+    this->forget_expected_light_();
     this->tx_handle_ = 0;
     this->rx_handle_ = 0;
     this->cccd_handle_ = 0;
     this->cccd_confirmed_ = false;
     this->link_stats_ = {};
-    this->enc_handshake_ = EncHandshake::NONE;
-    this->enc_write_with_response_ = false;
+    this->handshake_.reset();
     this->km_write_with_response_ = false;
     this->enc_session_.reset();
-    memset(this->enc_app_random_, 0, sizeof(this->enc_app_random_));
-    memset(this->enc_session_key_, 0, sizeof(this->enc_session_key_));
     this->parser_.reset();
     this->km_parser_.reset();
     this->enc_packets_.reset();
@@ -895,7 +874,7 @@ void TenwaysComponent::restore_last_state_() {
         return;
     this->state_ = saved.state;
     ESP_LOGI(TAG, "Restored last known state (battery %d%%)", saved.state.battery);
-    this->publish_state_();
+    this->publish_state_(this->state_);
 }
 
 void TenwaysComponent::save_last_state_() {
@@ -909,43 +888,6 @@ void TenwaysComponent::save_last_state_() {
         this->last_state_saved_ms_ = millis();
     } else {
         ESP_LOGW(TAG, "Saving last state failed");
-    }
-}
-
-static void publish_if_changed(sensor::Sensor *sensor, float value) {
-    if (sensor == nullptr || value < 0)
-        return;
-    if (!sensor->has_state() || sensor->state != value)
-        sensor->publish_state(value);
-}
-
-void TenwaysComponent::publish_state_() {
-    const auto &s = this->state_;
-    publish_if_changed(this->battery_sensor_, s.battery);
-    publish_if_changed(this->speed_sensor_, s.speed_kmh);
-    publish_if_changed(this->max_speed_sensor_, s.max_speed_kmh);
-    publish_if_changed(this->avg_speed_sensor_, s.avg_speed_kmh);
-    publish_if_changed(this->trip_distance_sensor_, s.trip_distance_km);
-    publish_if_changed(this->trip_duration_sensor_, s.trip_duration);
-    publish_if_changed(this->remaining_range_sensor_, s.remaining_range_km);
-    publish_if_changed(this->odometer_sensor_, s.odometer_km);
-    publish_if_changed(this->power_sensor_, s.power_w);
-
-    if (this->serial_number_text_sensor_ != nullptr && s.serial_number[0] != '\0' &&
-        this->serial_number_text_sensor_->state != s.serial_number) {
-        this->serial_number_text_sensor_->publish_state(s.serial_number);
-    }
-    if (this->firmware_version_text_sensor_ != nullptr && s.firmware[0] != '\0' &&
-        this->firmware_version_text_sensor_->state != s.firmware) {
-        this->firmware_version_text_sensor_->publish_state(s.firmware);
-    }
-    if (this->light_switch_ != nullptr && s.light_valid) {
-        if (this->light_pending_ &&
-            (s.light_on == this->light_pending_on_ || (int32_t) (millis() - this->light_pending_until_) >= 0))
-            this->light_pending_ = false;
-        // Skip stale reports sent before the bike applied the last command.
-        if (!this->light_pending_ && this->light_switch_->state != s.light_on)
-            this->light_switch_->publish_state(s.light_on);
     }
 }
 
@@ -968,12 +910,7 @@ void TenwaysComponent::update_ble_status_() {
                 break;
         }
     }
-    if (status == this->last_ble_status_)
-        return;
-    this->last_ble_status_ = status;
-    ESP_LOGD(TAG, "BLE status: %s", status);
-    if (this->ble_status_text_sensor_ != nullptr)
-        this->ble_status_text_sensor_->publish_state(status);
+    this->publish_ble_status_(status);
 }
 
 void TenwaysLightSwitch::write_state(bool state) {

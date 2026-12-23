@@ -121,6 +121,13 @@ tenways:
 
 [`esphome/tenways-bridge.yaml`](esphome/tenways-bridge.yaml) is the complete configuration with all entities.
 
+| Option of `tenways` | Default | |
+| --- | --- | --- |
+| `device_names` | every supported display | Parts of the Bluetooth name to look for; upper and lower case are the same. |
+| `mac_address` | none | Only connect to this bike, for when others with a matching name come by. The log shows the address after `Found bike`. |
+| `poll_interval` | `1s` | How often the bike is asked for its values, from `500ms` to `10s`. |
+| `time_id` | none | Sets the bike's clock, see [Home Assistant](#home-assistant). |
+
 ## How it works
 
 ```mermaid
@@ -267,21 +274,21 @@ Version 2 is a breaking release:
 | [`esphome/`](esphome) | the configuration the installer flashes, the per-bike package and the development configuration |
 | [`homeassistant/blueprints/`](homeassistant/blueprints) | the ride blueprint |
 | [`installer/`](installer) | the web installer page and the scripts that publish it |
-| [`tests/`](tests) | host tests of the protocol code: frames, parsing, encryption |
+| [`tests/`](tests) | host tests: the protocol code, and the BLE hub against simulated displays |
 | [`docs/`](docs) | the [protocol reference](docs/protocols.md) |
 
-You do not need a bike to work on the protocol code; the host tests run on any machine with a C++17 compiler
+You do not need a bike to work on the component; the host tests run on any machine with a C++17 compiler
 and mbedtls:
 
 ```bash
-tests/run.sh                          # host tests of the protocol code
+tests/run.sh                          # host tests
 ./lint.sh                             # clang-format, ruff, yamllint, shellcheck (requirements-lint.txt)
 esphome compile esphome/dev.yaml      # two bikes; copy esphome/secrets.yaml.example first
 esphome logs esphome/dev.yaml --device <bridge-ip>
 ```
 
 CI runs the linters and the host tests, and compiles `esphome/dev.yaml` and the installer configuration.
-Only the protocol code has automated tests; everything else is verified on a real bike. Start with
+The simulated displays only do what we know of the real ones, so verify a change on a bike too. Start with
 [CONTRIBUTING.md](CONTRIBUTING.md); releases follow [RELEASE.md](RELEASE.md).
 
 ## Thanks

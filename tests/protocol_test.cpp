@@ -8,7 +8,9 @@
 #include <vector>
 
 #include "crypto.h"
+#include "handshake.h"
 #include "protocol.h"
+#include "write_queue.h"
 
 using namespace esphome::tenways::protocol;
 using Bytes = std::vector<uint8_t>;
@@ -547,6 +549,166 @@ static void test_crypto_packet_assembly() {
           "reset forgets a partial packet");
 }
 
+// King Meter frames over small notifications, garbage around them, and data
+// that is no frame at all.
+static void test_king_meter_parser_resync() {
+    uint32_t bad = 0, unhandled = 0;
+    const Bytes battery = reply({0x62, 0x00, 0x04, 0x01, 0x0F, 0x01, 64});
+    {
+        km::FrameParser parser;
+        BikeState state;
+        bool changed = false;
+        for (const uint8_t byte : battery) {
+            check(!changed, "KM waits for the rest of a frame");
+            changed = parser.feed(state, &byte, 1, bad, unhandled);
+        }
+        check(changed && state.battery == 64 && parser.skipped_bytes() == 0, "KM frame split over notifications");
+    }
+    {
+        km::FrameParser parser;
+        BikeState state;
+        // Garbage, a header with a wrong length, then two real frames at once.
+        Bytes stream = {0x11, 0x62, 0x22, 0x62, 0x00, 0x03, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06};
+        stream.insert(stream.end(), battery.begin(), battery.end());
+        const Bytes speed = reply({0x62, 0x00, 0x05, 0x01, 0x06, 0x02, 0x00, 0xC8});
+        stream.insert(stream.end(), speed.begin(), speed.end());
+        parser.feed(state, stream.data(), stream.size(), bad, unhandled);
+        check(state.battery == 64 && state.speed_kmh == 20 && parser.frames() == 2 && parser.skipped_bytes() == 12,
+              "KM frames behind garbage");
+    }
+    {
+        km::FrameParser parser;
+        BikeState state;
+        Bytes flood(km::FrameParser::BUFFER_SIZE + 1, 0x62);
+        parser.feed(state, flood.data(), flood.size(), bad, unhandled);
+        check(parser.skipped_bytes() == flood.size(), "KM data larger than the buffer is skipped");
+        flood.assign(km::FrameParser::BUFFER_SIZE, 0x62);
+        flood[1] = 0x00;
+        flood[2] = 0xFF;
+        parser.feed(state, flood.data(), 200, bad, unhandled);
+        parser.feed(state, flood.data(), flood.size(), bad, unhandled);
+        parser.drop_partial();
+        check(parser.feed(state, battery.data(), battery.size(), bad, unhandled),
+              "KM parser recovers from an overflow");
+    }
+    {
+        km::FrameParser parser;
+        BikeState state;
+        unhandled = 0;
+        const Bytes write = reply({0x63, 0x00, 0x04, 0x01, 0x11, 0x01, 1});
+        const Bytes unknown = reply({0x62, 0x00, 0x04, 0x01, 0x7E, 0x01, 1});
+        check(!parser.feed(state, write.data(), write.size(), bad, unhandled) && unhandled == 1 && !state.light_valid,
+              "KM write echo is no reading");
+        check(!parser.feed(state, unknown.data(), unknown.size(), bad, unhandled) && unhandled == 2,
+              "KM frame with only unknown keys is counted");
+        check(parser.frames() == 2, "both are valid frames");
+    }
+}
+
+static void test_remaining_range() {
+    const auto range = [](Bytes value) {
+        BikeState state;
+        return decode_field(state, FIELD_REMAINING_RANGE, value.data(), (uint8_t) value.size())
+                   ? state.remaining_range_km
+                   : -1;
+    };
+    check(range({0x01, 0xF4}) == 50, "CGO600 range in tenths of a km");
+    check(range({0x01, 0xF4, 0x00, 0x00}) == 50, "CGO600 range with padding");
+    check(range({0x00, 0x00, 0x01, 0xF4}) == 50, "CGO600 range in four bytes");
+    check(range({0xFF, 0xFF}) == -1 && range({0xFF, 0xFF, 0x00, 0x00}) == -1, "CGO600 unknown range");
+    check(range({0x4E, 0x21}) == -1 && range({0x01}) == -1, "CGO600 implausible range");
+}
+
+static void test_implausible_values() {
+    const Bytes filler(4, 0xFF);
+    for (const uint8_t field : {FIELD_SPEED, FIELD_MAX_SPEED, FIELD_AVG_SPEED, FIELD_TRIP_DISTANCE, FIELD_TRIP_DURATION,
+                                FIELD_ODOMETER, FIELD_POWER}) {
+        BikeState state;
+        check(!decode_field(state, field, filler.data(), 2) && !decode_field(state, field, filler.data(), 4) &&
+                  state.odometer_km == -1 && state.trip_duration == -1,
+              "a value of only 0xFF is ignored");
+    }
+    BikeState state;
+    const uint8_t fast[] = {0x05, 0xDD};
+    check(!decode_field(state, FIELD_SPEED, fast, 2), "150.1 km/h is ignored");
+    const uint8_t zeros[4] = {0};
+    strcpy(state.serial_number, "SN1");
+    check(!decode_field(state, FIELD_SN, zeros, 4) && strcmp(state.serial_number, "SN1") == 0,
+          "a serial number of zeros keeps the known one");
+    check(decode_field(state, FIELD_ODOMETER, zeros, 4) && state.odometer_km == 0, "a new bike's odometer is 0");
+}
+
+// Walks through the exchange the way the hub does.
+static void test_handshake() {
+    uint8_t app_random[16], request[Handshake::MAX_REQUEST_LEN];
+    memset(app_random, 0x42, sizeof(app_random));
+    const Bytes random(16, 0x07), iv(16, 0x09);
+    using Event = Handshake::Event;
+    for (const bool king_meter : {false, true}) {
+        Bytes random_reply = king_meter ? Bytes{0x63, 0x00, 0x13, 0x01, 0xD8, 0x10} : Bytes{0x57, 0x12, 0xD8, 0x10};
+        random_reply.insert(random_reply.end(), random.begin(), random.end());
+        random_reply = reply(random_reply);
+        Bytes iv_reply = king_meter ? Bytes{0x62, 0x00, 0x13, 0x01, 0xD2, 0x10} : Bytes{0x52, 0x12, 0xD2, 0x10};
+        iv_reply.insert(iv_reply.end(), iv.begin(), iv.end());
+        iv_reply = reply(iv_reply);
+
+        Handshake handshake;
+        Session session;
+        check(!handshake.tried() && !handshake.waiting(), "a new handshake is idle");
+        const size_t len = handshake.start({king_meter, false}, app_random, true, 0, request);
+        check(len == (king_meter ? 25u : 23u) && handshake.waiting(), "the handshake sends its random");
+        // The first notification at MTU 23 ends inside the reply, after some garbage.
+        const Bytes garbage(70, 0x63);
+        check(handshake.handle(garbage.data(), garbage.size(), 10, session) == Event::NONE, "garbage is no reply");
+        check(handshake.handle(random_reply.data(), 18, 20, session) == Event::NONE, "half a reply is no reply");
+        check(handshake.handle(random_reply.data() + 18, random_reply.size() - 18, 30, session) == Event::IV_NEEDED,
+              "the display's random, split");
+        check(handshake.iv_request(request) == (king_meter ? 8u : 6u), "the IV request");
+        check(!handshake.handle_error() && !handshake.check_timeout(2029), "still waiting for the IV");
+        check(handshake.handle(iv_reply.data(), iv_reply.size(), 40, session) == Event::ESTABLISHED && session.active(),
+              "the session is established");
+        check(handshake.tried() && !handshake.waiting() && !handshake.check_timeout(9999), "the handshake is done");
+
+        uint8_t key[32], packet[64], plain[64];
+        derive_session_key(app_random, random.data(), key);
+        Session display;
+        display.start(key, iv.data());
+        const size_t packet_len = display.wrap(random_reply.data(), 9, packet, sizeof(packet));
+        check(session.unwrap(packet, packet_len, plain, sizeof(plain)) == 9, "both sides have the same key");
+    }
+
+    Handshake first, later;
+    first.start({true, true}, app_random, true, 0, request);
+    check(first.handle_error() && first.tried() && !first.waiting(), "an error rejects the first request");
+    later.start({true, true}, app_random, false, 0xFFFFFF00, request);
+    check(!later.handle_error() && later.waiting(), "an error can be about an earlier request");
+    check(!later.check_timeout(0xFFFFFFFF) && later.check_timeout(1744) && !later.waiting(),
+          "the timeout survives the clock wrapping around");
+}
+
+static void test_write_queue() {
+    using esphome::tenways::WriteQueue;
+    WriteQueue queue;
+    uint8_t frame[WriteQueue::MAX_FRAME_LEN + 1] = {1};
+    check(queue.pop(1000) == nullptr, "an empty queue has nothing to send");
+    check(!queue.push(frame, sizeof(frame), false), "a frame that is too long is refused");
+    for (size_t round = 0; round < 3; round++) {
+        for (uint8_t i = 0; i < WriteQueue::SIZE; i++) {
+            frame[0] = i;
+            check(queue.push(frame, 3, i == 1), "the queue takes a frame");
+        }
+        check(!queue.push(frame, 3, false), "a full queue refuses a frame");
+        const uint32_t start = 1000 + 10000 * round;
+        const auto *sent = queue.pop(start);
+        check(sent != nullptr && sent->data[0] == 0 && sent->len == 3 && !sent->with_response, "first in, first out");
+        check(queue.pop(start + WriteQueue::SPACING_MS - 1) == nullptr, "frames are spaced");
+        sent = queue.pop(start + WriteQueue::SPACING_MS);
+        check(sent != nullptr && sent->data[0] == 1 && sent->with_response, "the second frame follows");
+        queue.clear();
+        check(queue.pop(start + 5000) == nullptr, "a cleared queue is empty");
+    }
+}
+
 int main() {
     test_king_meter_requests();
     test_king_meter_trip_and_clock();
@@ -557,6 +719,11 @@ int main() {
     test_nus_requests();
     test_nus_parser();
     test_values_without_meaning();
+    test_king_meter_parser_resync();
+    test_remaining_range();
+    test_implausible_values();
+    test_handshake();
+    test_write_queue();
     test_crypto();
     test_nus_parser_resync();
     test_nus_light_commands();

@@ -1,5 +1,6 @@
 #include "protocol.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -19,8 +20,13 @@ const Command BOOTSTRAP_CMD_3{BOOTSTRAP_3_BYTES, sizeof(BOOTSTRAP_3_BYTES)};
 const Command LIGHT_ON_CMD{LIGHT_ON_BYTES, sizeof(LIGHT_ON_BYTES)};
 const Command LIGHT_OFF_CMD{LIGHT_OFF_BYTES, sizeof(LIGHT_OFF_BYTES)};
 
-// Upper sanity bound for a decoded remaining-range value.
-static constexpr float MAX_PLAUSIBLE_RANGE_KM = 2000.0f;
+// Values above these are not a reading but a filler or an error.
+static constexpr uint32_t MAX_PLAUSIBLE_RANGE_KM = 2000;
+static constexpr uint32_t MAX_PLAUSIBLE_POWER_W = 3000;  // the Tenways app's own limit
+static constexpr uint32_t MAX_PLAUSIBLE_SPEED_KMH = 150;
+static constexpr uint32_t MAX_PLAUSIBLE_TRIP_KM = 10000;
+static constexpr uint32_t MAX_PLAUSIBLE_ODOMETER_KM = 1000000;
+static constexpr uint32_t MAX_PLAUSIBLE_TRIP_S = 100 * 24 * 3600;
 
 // CRC-16/MODBUS (reflected polynomial 0xA001, init 0xFFFF).
 uint16_t crc16(const uint8_t *data, size_t len) {
@@ -58,17 +64,20 @@ size_t build_write(uint8_t *out, uint8_t field_id, const uint8_t *value, uint8_t
     return 7 + size;
 }
 
-static void copy_ascii(char *out, size_t out_size, const uint8_t *data, uint8_t len) {
+// Returns false, leaving out alone, when there is no text: all zeros means the
+// display has no value.
+static bool copy_ascii(char *out, size_t out_size, const uint8_t *data, uint8_t len) {
+    const auto printable = [](uint8_t c) { return c >= 32 && c <= 126; };
+    if (std::none_of(data, data + len, printable))
+        return false;
     size_t j = 0;
     for (uint8_t i = 0; i < len && j < out_size - 1; i++) {
-        if (data[i] >= 32 && data[i] <= 126)
+        if (printable(data[i]))
             out[j++] = (char) data[i];
     }
     out[j] = '\0';
+    return true;
 }
-
-// Upper bound the Tenways app accepts for the motor power.
-static constexpr uint32_t MAX_PLAUSIBLE_POWER_W = 3000;
 
 static uint32_t int_be(const uint8_t *data, uint8_t len) {
     uint32_t value = 0;
@@ -78,60 +87,49 @@ static uint32_t int_be(const uint8_t *data, uint8_t len) {
     return value;
 }
 
+// Reads a number that counts 1/scale units. Returns false, leaving out alone,
+// for a value above max and for only 0xFF bytes, which mean "unknown".
+template <class T>
+static bool read_number(T &out, const uint8_t *data, uint8_t len, uint32_t max, uint32_t scale = 1) {
+    const uint32_t raw = int_be(data, len);
+    if (raw > max * scale || (len > 1 && std::all_of(data, data + len, [](uint8_t b) { return b == 0xFF; })))
+        return false;
+    out = (T) raw / scale;
+    return true;
+}
+
 bool decode_field(BikeState &state, uint8_t field_id, const uint8_t *data, uint8_t len) {
     // An entry without a value says nothing; decoding it would read as 0.
     if (len == 0)
         return false;
     switch (field_id) {
         case FIELD_SN:
-            copy_ascii(state.serial_number, sizeof(state.serial_number), data, len);
-            return true;
+            return copy_ascii(state.serial_number, sizeof(state.serial_number), data, len);
         case FIELD_FIRMWARE:
-            copy_ascii(state.firmware, sizeof(state.firmware), data, len);
-            return true;
-        case FIELD_POWER: {
-            const uint32_t watts = int_be(data, len);
-            if (watts > MAX_PLAUSIBLE_POWER_W)
-                return false;
-            state.power_w = (int) watts;
-            return true;
-        }
+            return copy_ascii(state.firmware, sizeof(state.firmware), data, len);
+        case FIELD_POWER:
+            return read_number(state.power_w, data, len, MAX_PLAUSIBLE_POWER_W);
         case FIELD_BATTERY:
-            if (data[0] > 100)
-                return false;
-            state.battery = data[0];
-            return true;
+            return read_number(state.battery, data, 1, 100);
         case FIELD_SPEED:
-            state.speed_kmh = int_be(data, len) / 10.0f;
-            return true;
+            return read_number(state.speed_kmh, data, len, MAX_PLAUSIBLE_SPEED_KMH, 10);
         case FIELD_MAX_SPEED:
-            state.max_speed_kmh = int_be(data, len) / 10.0f;
-            return true;
+            return read_number(state.max_speed_kmh, data, len, MAX_PLAUSIBLE_SPEED_KMH, 10);
         case FIELD_AVG_SPEED:
-            state.avg_speed_kmh = int_be(data, len) / 10.0f;
-            return true;
+            return read_number(state.avg_speed_kmh, data, len, MAX_PLAUSIBLE_SPEED_KMH, 10);
         case FIELD_TRIP_DISTANCE:
-            state.trip_distance_km = int_be(data, len) / 10.0f;
-            return true;
+            return read_number(state.trip_distance_km, data, len, MAX_PLAUSIBLE_TRIP_KM, 10);
         case FIELD_TRIP_DURATION:
-            state.trip_duration = (int) int_be(data, len);
-            return true;
+            return read_number(state.trip_duration, data, len, MAX_PLAUSIBLE_TRIP_S);
         case FIELD_REMAINING_RANGE: {
             if (len < 2)
                 return false;
-            // 0xFFFF (optionally padded with 0x0000) means "unknown"
-            if (data[0] == 0xFF && data[1] == 0xFF && (len == 2 || (len == 4 && data[2] == 0x00 && data[3] == 0x00)))
-                return false;
-            const uint8_t decode_len = (len >= 4 && data[2] == 0x00 && data[3] == 0x00) ? 2 : len;
-            const float km = int_be(data, decode_len) / 10.0f;
-            if (km > MAX_PLAUSIBLE_RANGE_KM)
-                return false;
-            state.remaining_range_km = km;
-            return true;
+            // The value can be padded with 0x0000 behind it.
+            const bool padded = len >= 4 && data[2] == 0x00 && data[3] == 0x00;
+            return read_number(state.remaining_range_km, data, padded ? 2 : len, MAX_PLAUSIBLE_RANGE_KM, 10);
         }
         case FIELD_ODOMETER:
-            state.odometer_km = int_be(data, len) / 10.0f;
-            return true;
+            return read_number(state.odometer_km, data, len, MAX_PLAUSIBLE_ODOMETER_KM, 10);
         case FIELD_LIGHT:
             state.light_on = data[0] != 0;
             state.light_valid = true;
@@ -376,23 +374,18 @@ static bool decode_km_field(BikeState &state, const Profile &profile, uint8_t fi
     switch (field_id) {
         case FIELD_REMAINING_RANGE: {
             // Whole kilometres; the no-range values are described at Profile.
-            const uint32_t km = int_be(data, len);
             if (profile.cgo800_values) {
-                for (uint8_t i = 0; i < len; i++) {
-                    if (data[i] >= 0x80)
-                        return false;
-                }
-            } else if (km == 655 || km == 32767) {
+                if (std::any_of(data, data + len, [](uint8_t b) { return b >= 0x80; }))
+                    return false;
+            } else if (int_be(data, len) == 655) {
                 return false;
             }
-            state.remaining_range_km = (float) km;
-            return true;
+            return read_number(state.remaining_range_km, data, len, MAX_PLAUSIBLE_RANGE_KM);
         }
         case FIELD_ODOMETER:
             if (!profile.cgo800_values)
                 return decode_field(state, field_id, data, len);
-            state.odometer_km = (float) int_be(data, len);
-            return true;
+            return read_number(state.odometer_km, data, len, MAX_PLAUSIBLE_ODOMETER_KM);
         case FIELD_FIRMWARE: {
             if (profile.cgo800_values)
                 return decode_field(state, field_id, data, len);

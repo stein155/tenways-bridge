@@ -59,6 +59,8 @@ class PacketAssembler {
     static constexpr size_t BUFFER_SIZE = MAX_PACKET_PAYLOAD + PACKET_OVERHEAD;
 
     void reset();
+    // Drops the start of a packet whose rest never came.
+    void drop_partial();
     // Appends notification bytes and returns how many fitted. Take every
     // packet with next() before feeding the rest.
     size_t feed(const uint8_t *data, size_t len);
