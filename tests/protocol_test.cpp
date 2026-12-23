@@ -88,6 +88,24 @@ static void test_king_meter_requests() {
     check(km_handshake_value(out, len, km::TYPE_WRITE, KEY_HANDSHAKE_RANDOM) == out + 6, "King Meter handshake value");
 }
 
+// Both frames were confirmed on a Longtail Duo by tenways-ble.
+static void test_king_meter_trip_and_clock() {
+    uint8_t out[32];
+    size_t len = km::build_write(out, km::KEY_CLEAR_TRIP, 1, false);
+    check_bytes(out, len, {0x63, 0x00, 0x04, 0x01, 0x2D, 0x01, 0x01, 0x63, 0xE8, 0x45}, "clear trip");
+
+    uint8_t clock[km::CLOCK_LEN];
+    km::encode_clock(clock, 2026, 11, 14, 16, 38, 49);
+    len = km::build_write(out, km::KEY_CLOCK, clock, sizeof(clock), false);
+    check_bytes(out, len - 3, {0x63, 0x00, 0x0A, 0x01, 0x3C, 0x07, 0x02, 0x1A, 0x0B, 0x0E, 0x10, 0x26, 0x31},
+                "set clock");
+
+    check(km::has_clock("Longtail Duo_D") && km::has_clock("AGOX_D") && km::has_clock("AGOT") && km::has_clock("CARGO"),
+          "models whose clock the app sets");
+    check(!km::has_clock("CGO800 Plus") && !km::has_clock("AGO AIR") && !km::has_clock(""),
+          "the clock of other models is left alone");
+}
+
 static void test_king_meter_profiles() {
     check(&km::profile_for("CGO800 Plus") == &km::CGO800_PROFILE, "CGO800 Plus gets the CGO800 profile");
     check(&km::profile_for("CGO800S") == &km::CGO800_PROFILE, "CGO800S gets the CGO800 profile");
@@ -531,6 +549,7 @@ static void test_crypto_packet_assembly() {
 
 int main() {
     test_king_meter_requests();
+    test_king_meter_trip_and_clock();
     test_king_meter_profiles();
     test_king_meter_profile_requests();
     test_king_meter_profile_values();

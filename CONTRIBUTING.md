@@ -34,7 +34,7 @@ connection and the Home Assistant entities. CI runs the host tests and compiles 
 - Note the manual verification you did and on which display.
 - Keep field IDs and entity keys (`battery`, `speed`, `max_speed`, `avg_speed`, `trip_distance`,
   `trip_duration`, `remaining_range`, `odometer`, `power`, `serial_number`, `firmware_version`,
-  `ble_status`, `light`) stable; they are the Home Assistant contract.
+  `ble_status`, `light`, `clear_trip`) stable; they are the Home Assistant contract.
 
 ## Issues
 

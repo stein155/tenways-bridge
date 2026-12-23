@@ -65,6 +65,13 @@ AGO AIR models and every model whose name ends in `_D` are written with response
 | `0x11` | Light | uint8 (0 = off, 1 = on); written to switch the light |
 | `0x23` | Power | uint16 → W (above 3000 ignored) |
 
+Two more keys are only written; [tenways-ble](https://github.com/Styx85/tenways-ble) confirmed both on a Longtail Duo:
+
+| Key | Write | Value |
+|---|---|---|
+| `0x2D` | Clear trip | `01`; resets the trip distance, ride time and the maximum and average speed, not the odometer |
+| `0x3C` | Set clock | `02`, year − 2000, month, day, hour, minute, second in local time; the app sends it to `AGOX`, `AGOT`, `CARGO` and `Longtail Duo` |
+
 ### Encryption
 
 Some displays (seen on the CGO800 Plus) answer plain requests only with an `AT+NAME=…` error and expect an encrypted session first. The bridge tries this handshake first on CGO800 bikes, and on other bikes when they do not answer or report such an error; it continues unencrypted when the display does not reply to it:

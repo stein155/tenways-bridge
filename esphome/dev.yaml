@@ -50,3 +50,18 @@ packages:
       id: bike_2
       name: Bike 2
       device_name: CGO800
+
+time:
+  - platform: homeassistant
+    id: ha_time
+
+tenways:
+  - id: !extend bike_2
+    time_id: ha_time
+
+button:
+  - platform: tenways
+    tenways_id: bike_2
+    clear_trip:
+      name: Clear trip
+      device_id: bike_2_device

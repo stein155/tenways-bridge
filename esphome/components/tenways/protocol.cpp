@@ -304,6 +304,23 @@ size_t build_write(uint8_t *out, uint8_t key, const uint8_t *value, uint8_t size
     return finish_frame(out, 6 + size, crc_low_first);
 }
 
+bool has_clock(const char *device_name) {
+    return starts_with(device_name, "AGOX") || starts_with(device_name, "AGOT") || starts_with(device_name, "CARGO") ||
+           starts_with(device_name, "Longtail Duo");
+}
+
+void encode_clock(uint8_t (&out)[CLOCK_LEN], uint16_t year, uint8_t month, uint8_t day, uint8_t hour, uint8_t minute,
+                  uint8_t second) {
+    // The meaning of the first byte is unknown; the app always sends 2.
+    out[0] = 0x02;
+    out[1] = (uint8_t) (year - 2000);
+    out[2] = month;
+    out[3] = day;
+    out[4] = hour;
+    out[5] = minute;
+    out[6] = second;
+}
+
 static constexpr uint8_t KEY_FIRMWARE = 0x04;
 static constexpr uint8_t KEY_SERIAL = 0x05;
 static constexpr uint8_t KEY_SPEED = 0x06;

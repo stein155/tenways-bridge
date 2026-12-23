@@ -11,8 +11,15 @@
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/core/component.h"
+#include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/preferences.h"
+#ifdef USE_BUTTON
+#include "esphome/components/button/button.h"
+#endif
+#ifdef USE_TIME
+#include "esphome/components/time/real_time_clock.h"
+#endif
 #include "crypto.h"
 #include "protocol.h"
 #include "scan_coordinator.h"
@@ -58,9 +65,15 @@ class TenwaysComponent : public esp32_ble_client::BLEClientBase, public bike_sca
     void set_firmware_version_text_sensor(text_sensor::TextSensor *s) { this->firmware_version_text_sensor_ = s; }
     void set_ble_status_text_sensor(text_sensor::TextSensor *s) { this->ble_status_text_sensor_ = s; }
     void set_light_switch(switch_::Switch *s) { this->light_switch_ = s; }
+#ifdef USE_TIME
+    void set_time(time::RealTimeClock *time) { this->time_ = time; }
+#endif
 
     // Called by the light switch. Returns false when the bike is not connected.
     bool set_light(bool on);
+    // Called by the clear trip button: resets the trip distance and duration
+    // and the maximum and average speed on the bike. King Meter only.
+    void clear_trip();
 
  protected:
     enum class Phase : uint8_t { IDLE, HANDSHAKE, POLLING };
@@ -90,6 +103,9 @@ class TenwaysComponent : public esp32_ble_client::BLEClientBase, public bike_sca
     bool write_nus_read_(const uint8_t *fields, uint8_t count);
     void request_static_fields_();
     void poll_();
+#ifdef USE_TIME
+    void sync_clock_();
+#endif
     void reset_session_();
     void restore_last_state_();
     void save_last_state_();
@@ -175,6 +191,11 @@ class TenwaysComponent : public esp32_ble_client::BLEClientBase, public bike_sca
     bool light_pending_{false};
     bool light_pending_on_{false};
     uint32_t light_pending_until_{0};
+#ifdef USE_TIME
+    time::RealTimeClock *time_{nullptr};
+    // The clock is set once per connection, like the Tenways app does.
+    bool clock_set_{false};
+#endif
     uint16_t tx_handle_{0};
     uint16_t rx_handle_{0};
 
@@ -211,6 +232,13 @@ class TenwaysLightSwitch : public switch_::Switch, public Parented<TenwaysCompon
  protected:
     void write_state(bool state) override;
 };
+
+#ifdef USE_BUTTON
+class TenwaysClearTripButton : public button::Button, public Parented<TenwaysComponent> {
+ protected:
+    void press_action() override { this->parent_->clear_trip(); }
+};
+#endif
 
 }  // namespace esphome::tenways
 

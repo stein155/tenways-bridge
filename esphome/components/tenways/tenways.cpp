@@ -471,6 +471,9 @@ void TenwaysComponent::loop() {
         // Frames queued during the encryption handshake would go out in plain text.
         if (this->encryption_pending_(now))
             return;
+#ifdef USE_TIME
+        this->sync_clock_();
+#endif
         if (now - this->last_poll_ >= this->poll_interval_ms_) {
             this->last_poll_ = now;
             this->poll_();
@@ -795,6 +798,45 @@ bool TenwaysComponent::set_light(bool on) {
     return true;
 }
 
+void TenwaysComponent::clear_trip() {
+    if (this->phase_ != Phase::POLLING || this->encryption_pending_(millis())) {
+        ESP_LOGW(TAG, "Clear trip ignored: bike not connected");
+        return;
+    }
+    if (this->transport_ != Transport::KING_METER) {
+        ESP_LOGW(TAG, "Clear trip ignored: only King Meter displays support it");
+        return;
+    }
+    uint8_t cmd[10];
+    if (!this->send_frame_(
+            cmd, protocol::km::build_write(cmd, protocol::km::KEY_CLEAR_TRIP, 1, this->km_profile_->crc_low_first))) {
+        ESP_LOGW(TAG, "Clear trip write failed");
+        return;
+    }
+    ESP_LOGI(TAG, "Clearing the trip");
+}
+
+#ifdef USE_TIME
+// Runs while polling, once the bike's data shows that the request layout and
+// the encryption are right.
+void TenwaysComponent::sync_clock_() {
+    if (this->time_ == nullptr || this->clock_set_ || !this->got_data_ || this->transport_ != Transport::KING_METER ||
+        !protocol::km::has_clock(this->bike_name_.c_str()))
+        return;
+    const ESPTime now = this->time_->now();
+    if (!now.is_valid())
+        return;
+    uint8_t value[protocol::km::CLOCK_LEN];
+    protocol::km::encode_clock(value, now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
+    uint8_t cmd[sizeof(value) + 9];
+    if (!this->send_frame_(cmd, protocol::km::build_write(cmd, protocol::km::KEY_CLOCK, value, sizeof(value),
+                                                          this->km_profile_->crc_low_first)))
+        return;  // the queue is full; try again on the next loop
+    this->clock_set_ = true;
+    ESP_LOGI(TAG, "Setting the bike's clock to %02u:%02u:%02u", now.hour, now.minute, now.second);
+}
+#endif
+
 void TenwaysComponent::reset_session_() {
     if (this->transport_ != Transport::NUS && this->transport_ != Transport::NONE && this->phase_ != Phase::IDLE)
         this->log_km_summary_();
@@ -821,6 +863,9 @@ void TenwaysComponent::reset_session_() {
     this->tx_count_ = 0;
     this->last_rx_ms_ = 0;
     this->got_data_ = false;
+#ifdef USE_TIME
+    this->clock_set_ = false;
+#endif
     this->light_pending_ = false;
     this->tx_handle_ = 0;
     this->rx_handle_ = 0;
