@@ -330,8 +330,11 @@ void TenwaysComponent::handle_frames_(const uint8_t *data, size_t len) {
         got_frame = this->km_parser_.frames() != frames_before;
     } else {
         const uint32_t frames_before = this->parser_.frames();
+        const uint32_t low_first_before = this->parser_.low_first_frames();
         changed = this->parser_.feed(this->state_, data, len, stats.bad_crc);
         got_frame = this->parser_.frames() != frames_before;
+        if (low_first_before == 0 && this->parser_.low_first_frames() != 0)
+            ESP_LOGI(TAG, "The bike sends its CRC low byte first");
         if (this->state_.power_w >= 0 && !this->power_seen_) {
             this->power_seen_ = true;
             ESP_LOGD(TAG, "Bike reports its power, polling it");
