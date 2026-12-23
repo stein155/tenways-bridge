@@ -3,9 +3,14 @@
 
 # ESPHome
 esphome/secrets.yaml
+esphome/live.yaml
 esphome/.esphome/
 esphome/.gitignore
 
 # Web installer build output
 site/
 esphome/.install-*.yaml
+
+# Python
+__pycache__/
+.pytest_cache/

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Builds and runs the host tests: the protocol code, and the BLE hub against
-# simulated displays. Needs a C++17 compiler and mbedtls 2.28 or 3.x
-# (Debian/Ubuntu: libmbedtls-dev, macOS: brew install mbedtls@3). Set
-# MBEDTLS_PREFIX when mbedtls is not on the default paths.
+# Builds and runs the host tests: the protocol code, the BLE hub against
+# simulated displays, and the installer scripts. Needs Python, a C++17 compiler
+# and mbedtls 2.28 or 3.x (Debian/Ubuntu: libmbedtls-dev, macOS: brew install
+# mbedtls@3). Set MBEDTLS_PREFIX when mbedtls is not on the default paths.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -24,3 +24,5 @@ c++ "${flags[@]}" tests/protocol_test.cpp "$src"/{protocol,crypto,handshake}.cpp
 c++ "${flags[@]}" -Itests/stubs -DUSE_ESP32 -DUSE_BUTTON -DUSE_TIME \
     tests/hub_test.cpp "$src"/*.cpp -lmbedcrypto -o "$out/hub-test"
 "$out/hub-test" "$@"
+
+python3 tests/installer_test.py
