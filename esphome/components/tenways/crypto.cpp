@@ -151,6 +151,12 @@ void PacketAssembler::reset() {
     this->skipped_bytes_ = 0;
 }
 
+void PacketAssembler::drop_partial() {
+    this->skipped_bytes_ += this->len_ - this->returned_;
+    this->len_ = 0;
+    this->returned_ = 0;
+}
+
 void PacketAssembler::drop_(size_t count) {
     memmove(this->buffer_, this->buffer_ + count, this->len_ - count);
     this->len_ -= count;

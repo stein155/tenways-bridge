@@ -18,7 +18,10 @@ No additional agent/editor rule files currently exist in this repo:
 - `esphome/components/tenways/__init__.py`: config schema and codegen
 - `esphome/components/tenways/tenways.h/.cpp`: BLE client (discovery, handshake, polling, entities)
 - `esphome/components/tenways/protocol.h/.cpp`: Nordic UART and King Meter frames, CRC-16/MODBUS, field decoding
-- `esphome/components/tenways/crypto.h/.cpp`: the encrypted session of the CGO800 Plus and CGO600 variants
+- `esphome/components/tenways/crypto.h/.cpp`: the encrypted session of the CGO800 Plus and CGO600 variants;
+  `handshake.h/.cpp`: the key exchange that starts it
+- `esphome/components/tenways/write_queue.h`: the spaced writes to the display
+- `esphome/components/tenways/bike_entities.h/.cpp`: the Home Assistant entities of one bike
 - `esphome/components/tenways/scan_coordinator.h`: scan pausing (during a connection setup, and once every bike
   is connected) shared with other bike components; keep it identical to the copies in those repositories
 - `esphome/tenways-bridge.yaml`: configuration flashed by the web installer; `tenways-bridge-s3.yaml` and
@@ -48,8 +51,13 @@ python3 installer/local_esphome_config.py && esphome compile esphome/.install-es
 `esphome upload` only uploads the last build; run `compile` first after changes.
 
 ## Tests
-`tests/run.sh` runs the host tests of the protocol code (frames, parsing, encryption); it needs mbedtls
-(`libmbedtls-dev`, or `brew install mbedtls@3`). Everything else is validated manually:
+`tests/run.sh` runs the host tests, with the address and undefined behaviour sanitizers; it needs mbedtls
+(`libmbedtls-dev`, or `brew install mbedtls@3`):
+- `tests/protocol_test.cpp`: frames, parsing, encryption, handshake, write queue
+- `tests/hub_test.cpp`: the hub against simulated displays, on the ESPHome stand-in of `tests/stubs`; `tests/run.sh -v`
+  shows the component's log
+
+Real displays, Bluetooth and Home Assistant are validated manually:
 1. Run `tests/run.sh` and compile `esphome/dev.yaml` and `esphome/.install-esp32.yaml`.
 2. Flash hardware if needed.
 3. Verify the logs, BLE connection and the Home Assistant entities.
@@ -76,7 +84,7 @@ python3 installer/local_esphome_config.py && esphome compile esphome/.install-es
 ## Workflow Notes
 - At minimum ensure `esphome/dev.yaml` and the installer configurations compile.
 - For protocol changes, keep field IDs and entity keys stable.
-- Be explicit that only the protocol code has automated tests. `./lint.sh` is the lint gate CI runs; install the
+- Be explicit about what was only tested against simulated displays. `./lint.sh` is the lint gate CI runs; install the
   pinned linters with `pip install -r requirements-lint.txt`.
 - This setup may be used for live debugging; prefer adding observability that can be read remotely when safe.
 - The user allows live firmware builds and uploads for diagnostics and fixes when needed.

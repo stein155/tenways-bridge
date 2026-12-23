@@ -19,6 +19,7 @@ The checksum is CRC-16/MODBUS (polynomial `0xA001` reflected, initial value `0xF
 
 | ID | Field | Decoding |
 |---|---|---|
+| `0x03` | Firmware version | ASCII string |
 | `0x07` | Serial number | ASCII string |
 | `0x11` | Speed | uint16 BE ÷ 10 → km/h |
 | `0x12` | Max speed | uint16 BE ÷ 10 → km/h |
@@ -29,6 +30,7 @@ The checksum is CRC-16/MODBUS (polynomial `0xA001` reflected, initial value `0xF
 | `0x17` | Odometer | uint16 BE ÷ 10 → km |
 | `0x1A` | Battery | uint8 → % (above 100 ignored) |
 | `0x21` | Light | uint8 (0 = off, 1 = on) |
+| `0x23` | Power | uint16 BE → W (above 3000 ignored); not every CGO600 answers it |
 
 ## King Meter (CGO800 and others)
 
@@ -65,6 +67,8 @@ AGO AIR models and every model whose name ends in `_D` are written with response
 | `0x11` | Light | uint8 (0 = off, 1 = on); written to switch the light |
 | `0x23` | Power | uint16 → W (above 3000 ignored) |
 
+On both transports the bridge ignores numbers of only `0xFF` bytes and implausible ones: above 150 km/h, a trip of 10,000 km, a range of 2,000 km or an odometer of 1,000,000 km.
+
 Two more keys are only written; [tenways-ble](https://github.com/Styx85/tenways-ble) confirmed both on a Longtail Duo:
 
 | Key | Write | Value |
@@ -89,4 +93,13 @@ Some displays (seen on the CGO800 Plus) answer plain requests only with an `AT+N
 
 A notification that starts with `AT+` is an error report from the display. Like the Tenways app, the bridge reconnects after the second one.
 
-The first 20 requests and notifications of every King Meter connection are logged at DEBUG, and a summary of the traffic (requests, notifications, frames, CRC errors, skipped bytes, errors) every 30 s. Add `logger: logs: ebike: VERBOSE` to log every raw notification.
+## Logging
+
+The first 20 requests and notifications of every connection are logged at DEBUG. King Meter connections also log a summary of the traffic (requests, notifications, frames, CRC errors, skipped bytes, errors) every 30 s. To log every raw notification:
+
+```yaml
+logger:
+  level: VERBOSE
+  logs:
+    tenways: VERBOSE
+```

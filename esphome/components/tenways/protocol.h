@@ -58,7 +58,7 @@ uint16_t crc16(const uint8_t *data, size_t len);
 
 // Builds a read request for the given field IDs; out must hold count + 5 bytes.
 size_t build_request(uint8_t *out, const uint8_t *field_ids, size_t count);
-// Builds a write that sets one field; out must hold size + 6 bytes.
+// Builds a write that sets one field; out must hold size + 7 bytes.
 size_t build_write(uint8_t *out, uint8_t field_id, const uint8_t *value, uint8_t size);
 
 // Decodes one field into state. Returns false when the field is unknown or
@@ -75,6 +75,8 @@ class FrameParser {
         this->frames_ = 0;
         this->low_first_frames_ = 0;
     }
+    // Drops the start of a frame whose rest never came.
+    void drop_partial() { this->len_ = 0; }
     // Appends data and decodes every complete frame. Returns true if any field
     // was decoded; frames failing the CRC check are counted in bad_crc.
     bool feed(BikeState &state, const uint8_t *data, size_t len, uint32_t &bad_crc);
@@ -170,6 +172,11 @@ class FrameParser {
         this->len_ = 0;
         this->frames_ = 0;
         this->skipped_bytes_ = 0;
+    }
+    // Drops the start of a frame whose rest never came.
+    void drop_partial() {
+        this->skipped_bytes_ += this->len_;
+        this->len_ = 0;
     }
     // Same contract as protocol::FrameParser::feed. Valid frames that carry
     // nothing we decode (writes, unknown commands) are counted in unhandled.

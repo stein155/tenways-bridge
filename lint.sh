@@ -4,7 +4,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
-cpp=(esphome/components/*/*.cpp esphome/components/*/*.h tests/*.cpp)
+cpp=(esphome/components/*/*.cpp esphome/components/*/*.h tests/*.cpp tests/stubs/esphome_stubs.h)
 
 if [ "${1:-}" = "--fix" ]; then
     clang-format -i "${cpp[@]}"

@@ -7,9 +7,7 @@
 
 #include "esphome/components/esp32_ble_client/ble_client_base.h"
 #include "esphome/components/esp32_ble_tracker/esp32_ble_tracker.h"
-#include "esphome/components/sensor/sensor.h"
 #include "esphome/components/switch/switch.h"
-#include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
 #include "esphome/core/helpers.h"
@@ -20,9 +18,12 @@
 #ifdef USE_TIME
 #include "esphome/components/time/real_time_clock.h"
 #endif
+#include "bike_entities.h"
 #include "crypto.h"
+#include "handshake.h"
 #include "protocol.h"
 #include "scan_coordinator.h"
+#include "write_queue.h"
 
 namespace esphome::tenways {
 
@@ -30,10 +31,11 @@ namespace espbt = esphome::esp32_ble_tracker;
 
 // BLE client for one Tenways display. Unlike the stock ble_client it needs no
 // MAC address: it connects to the first advertiser whose name contains one of
-// device_names and that no other block holds. A bike it found that way is
-// also recognised when it later advertises its service without a name. The transport follows from the services: Nordic
-// UART (CGO600 family) or King Meter (newer Tenways displays).
-class TenwaysComponent : public esp32_ble_client::BLEClientBase, public bike_scan_v2::ScanUser {
+// device_names and that no other block holds. A bike it found that way is also
+// recognised when it later advertises its service without a name. The transport
+// follows from the services: Nordic UART (CGO600 family) or King Meter (newer
+// Tenways displays).
+class TenwaysComponent : public esp32_ble_client::BLEClientBase, public BikeEntities, public bike_scan_v2::ScanUser {
  public:
     void setup() override;
     void loop() override;
@@ -50,21 +52,10 @@ class TenwaysComponent : public esp32_ble_client::BLEClientBase, public bike_sca
     // Key of this bike's state in flash; the block's id.
     void set_storage_key(const std::string &key) { this->storage_key_ = key; }
     void set_device_names(const std::vector<std::string> &names) { this->device_names_ = names; }
+    // Narrows the name match down to one bike.
+    void set_mac_address(uint64_t address) { this->only_address_ = address; }
     void set_poll_interval(uint32_t ms) { this->poll_interval_ms_ = ms; }
 
-    void set_battery_sensor(sensor::Sensor *s) { this->battery_sensor_ = s; }
-    void set_speed_sensor(sensor::Sensor *s) { this->speed_sensor_ = s; }
-    void set_max_speed_sensor(sensor::Sensor *s) { this->max_speed_sensor_ = s; }
-    void set_avg_speed_sensor(sensor::Sensor *s) { this->avg_speed_sensor_ = s; }
-    void set_trip_distance_sensor(sensor::Sensor *s) { this->trip_distance_sensor_ = s; }
-    void set_trip_duration_sensor(sensor::Sensor *s) { this->trip_duration_sensor_ = s; }
-    void set_remaining_range_sensor(sensor::Sensor *s) { this->remaining_range_sensor_ = s; }
-    void set_odometer_sensor(sensor::Sensor *s) { this->odometer_sensor_ = s; }
-    void set_power_sensor(sensor::Sensor *s) { this->power_sensor_ = s; }
-    void set_serial_number_text_sensor(text_sensor::TextSensor *s) { this->serial_number_text_sensor_ = s; }
-    void set_firmware_version_text_sensor(text_sensor::TextSensor *s) { this->firmware_version_text_sensor_ = s; }
-    void set_ble_status_text_sensor(text_sensor::TextSensor *s) { this->ble_status_text_sensor_ = s; }
-    void set_light_switch(switch_::Switch *s) { this->light_switch_ = s; }
 #ifdef USE_TIME
     void set_time(time::RealTimeClock *time) { this->time_ = time; }
 #endif
@@ -79,7 +70,13 @@ class TenwaysComponent : public esp32_ble_client::BLEClientBase, public bike_sca
     enum class Phase : uint8_t { IDLE, HANDSHAKE, POLLING };
     enum class Transport : uint8_t { NONE, NUS, KING_METER };
 
-    bool matches_(const espbt::ESPBTDevice &device);
+    // A bike this block matched by name since boot.
+    struct KnownBike {
+        uint64_t address{0};  // 0: unused
+        std::string name;
+    };
+
+    const KnownBike *match_(const espbt::ESPBTDevice &device);
     bool claimed_by_other_(uint64_t address) const;
     void handle_frames_(const uint8_t *data, size_t len);
     void on_services_ready_();
@@ -87,8 +84,8 @@ class TenwaysComponent : public esp32_ble_client::BLEClientBase, public bike_sca
     void log_bytes_(const char *what, uint16_t handle, const uint8_t *data, size_t len, bool debug);
     void log_km_summary_();
     void run_handshake_(uint32_t now);
-    bool write_(const protocol::Command &cmd);
-    bool write_(const uint8_t *data, size_t len, bool with_response = false);
+    bool write_with_response_() const;
+    bool write_(const uint8_t *data, size_t len);
     void flush_tx_(uint32_t now);
     bool static_fields_missing_() const;
     bool send_frame_(const uint8_t *frame, size_t len);
@@ -97,11 +94,16 @@ class TenwaysComponent : public esp32_ble_client::BLEClientBase, public bike_sca
     bool is_nus_variant_() const;
     bool name_wants_response_() const;
     void start_encryption_(uint32_t now);
+    void after_handshake_(uint32_t now);
     bool encryption_pending_(uint32_t now);
-    bool handle_enc_handshake_reply_(const uint8_t *data, size_t len);
+    bool handle_handshake_reply_(const uint8_t *data, size_t len);
+    void handle_notification_(const uint8_t *data, size_t len);
+    void handle_packets_(const uint8_t *data, size_t len);
     void handle_at_reply_(const uint8_t *data, size_t len);
+    void try_fallbacks_(uint32_t now);
+    void set_km_profile_(const protocol::km::Profile &profile);
     bool write_nus_read_(const uint8_t *fields, uint8_t count);
-    void request_static_fields_();
+    void request_static_fields_(uint32_t now);
     void poll_();
 #ifdef USE_TIME
     void sync_clock_();
@@ -109,7 +111,6 @@ class TenwaysComponent : public esp32_ble_client::BLEClientBase, public bike_sca
     void reset_session_();
     void restore_last_state_();
     void save_last_state_();
-    void publish_state_();
     void update_ble_status_();
 
     // Every bike block, so blocks never connect to the same bike.
@@ -117,13 +118,13 @@ class TenwaysComponent : public esp32_ble_client::BLEClientBase, public bike_sca
 
     std::string storage_key_;
     std::vector<std::string> device_names_;
-    // Advertised name of the bike being connected; picks the King Meter profile.
+    uint64_t only_address_{0};  // 0: any bike with a matching name
+    // Name of the bike being connected; picks how it is spoken to.
     std::string bike_name_;
-    // Addresses this block matched by name since boot, the oldest replaced
-    // first; 0 is an empty slot.
-    static constexpr size_t MAX_KNOWN_ADDRESSES = 4;
-    uint64_t known_addresses_[MAX_KNOWN_ADDRESSES]{};
-    uint8_t known_address_next_{0};
+    // The oldest is replaced first.
+    static constexpr size_t MAX_KNOWN_BIKES = 4;
+    KnownBike known_bikes_[MAX_KNOWN_BIKES];
+    uint8_t next_known_bike_{0};
     uint32_t poll_interval_ms_{1000};
 
     Phase phase_{Phase::IDLE};
@@ -149,14 +150,12 @@ class TenwaysComponent : public esp32_ble_client::BLEClientBase, public bike_sca
     };
     LinkStats link_stats_;
     const protocol::km::Profile *km_profile_{nullptr};
-    uint8_t km_unanswered_polls_{0};
+    // When the display was last given a new kind of request to answer.
+    uint32_t fallback_from_ms_{0};
     // The other request layout was tried this connection.
     bool km_alternative_tried_{false};
     uint32_t last_km_summary_{0};
-    enum class EncHandshake : uint8_t { NONE, WAIT_RANDOM, WAIT_IV, DONE };
-    EncHandshake enc_handshake_{EncHandshake::NONE};
-    uint32_t enc_deadline_{0};
-    uint32_t polling_started_ms_{0};
+    protocol::Handshake handshake_;
     // Set once the bike answered a power read; it is then polled with the status.
     bool power_seen_{false};
     // A CGO600 that ignored the app's status read gets the older requests.
@@ -164,33 +163,14 @@ class TenwaysComponent : public esp32_ble_client::BLEClientBase, public bike_sca
     uint8_t static_requests_{0};
     // When the bike last sent a valid frame; error replies do not count.
     uint32_t last_rx_ms_{0};
-    static constexpr size_t MAX_WRITE_LEN = 64;
-    static constexpr size_t TX_QUEUE_SIZE = 8;
-    struct TxFrame {
-        uint8_t data[MAX_WRITE_LEN];
-        uint8_t len;
-        bool with_response;
-    };
-    TxFrame tx_queue_[TX_QUEUE_SIZE]{};
-    uint8_t tx_head_{0};
-    uint8_t tx_count_{0};
-    uint32_t last_tx_ms_{0};
-    // Encrypted King Meter displays are written with response, as the Tenways
-    // app does.
-    bool enc_write_with_response_{false};
+    uint32_t last_notification_ms_{0};
+    WriteQueue write_queue_;
     // Models the app always writes with response: some by profile, and every
     // model whose name ends in _D.
     bool km_write_with_response_{false};
-    uint8_t enc_app_random_[protocol::HANDSHAKE_VALUE_LEN]{};
-    uint8_t enc_session_key_[32]{};
     protocol::Session enc_session_;
     // Puts encrypted packets back together from the notifications.
     protocol::PacketAssembler enc_packets_;
-    // After a light command, light reports that still show the old state are
-    // ignored until this deadline; the bike applies the change with a delay.
-    bool light_pending_{false};
-    bool light_pending_on_{false};
-    uint32_t light_pending_until_{0};
 #ifdef USE_TIME
     time::RealTimeClock *time_{nullptr};
     // The clock is set once per connection, like the Tenways app does.
@@ -211,21 +191,6 @@ class TenwaysComponent : public esp32_ble_client::BLEClientBase, public bike_sca
     uint32_t last_state_saved_ms_{0};
     protocol::FrameParser parser_;
     protocol::km::FrameParser km_parser_;
-    const char *last_ble_status_{nullptr};
-
-    sensor::Sensor *battery_sensor_{nullptr};
-    sensor::Sensor *speed_sensor_{nullptr};
-    sensor::Sensor *max_speed_sensor_{nullptr};
-    sensor::Sensor *avg_speed_sensor_{nullptr};
-    sensor::Sensor *trip_distance_sensor_{nullptr};
-    sensor::Sensor *trip_duration_sensor_{nullptr};
-    sensor::Sensor *remaining_range_sensor_{nullptr};
-    sensor::Sensor *odometer_sensor_{nullptr};
-    sensor::Sensor *power_sensor_{nullptr};
-    text_sensor::TextSensor *serial_number_text_sensor_{nullptr};
-    text_sensor::TextSensor *firmware_version_text_sensor_{nullptr};
-    text_sensor::TextSensor *ble_status_text_sensor_{nullptr};
-    switch_::Switch *light_switch_{nullptr};
 };
 
 class TenwaysLightSwitch : public switch_::Switch, public Parented<TenwaysComponent> {

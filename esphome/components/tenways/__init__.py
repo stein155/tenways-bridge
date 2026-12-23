@@ -1,7 +1,7 @@
 import esphome.codegen as cg
 import esphome.config_validation as cv
 from esphome.components import esp32_ble, esp32_ble_client, esp32_ble_tracker, time
-from esphome.const import CONF_ID, CONF_TIME_ID
+from esphome.const import CONF_ID, CONF_MAC_ADDRESS, CONF_TIME_ID
 
 AUTO_LOAD = ["esp32_ble_client", "esp32_ble_tracker", "sensor", "switch", "text_sensor"]
 DEPENDENCIES = ["esp32"]
@@ -40,6 +40,8 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_DEVICE_NAMES, default=DEFAULT_DEVICE_NAMES): cv.All(
                 cv.ensure_list(cv.string_strict), cv.Length(min=1)
             ),
+            # Only this bike, for when others with a matching name come by.
+            cv.Optional(CONF_MAC_ADDRESS): cv.mac_address,
             cv.Optional(CONF_POLL_INTERVAL, default="1s"): cv.All(
                 cv.positive_time_period_milliseconds,
                 cv.Range(min=cv.TimePeriod(milliseconds=500), max=cv.TimePeriod(seconds=10)),
@@ -62,6 +64,8 @@ async def to_code(config):
     await esp32_ble_tracker.register_client(var, config)
     cg.add(var.set_storage_key(str(config[CONF_ID])))
     cg.add(var.set_device_names(config[CONF_DEVICE_NAMES]))
+    if CONF_MAC_ADDRESS in config:
+        cg.add(var.set_mac_address(config[CONF_MAC_ADDRESS].as_hex))
     cg.add(var.set_poll_interval(config[CONF_POLL_INTERVAL]))
     if CONF_TIME_ID in config:
         cg.add(var.set_time(await cg.get_variable(config[CONF_TIME_ID])))
