@@ -90,7 +90,7 @@
     </p>
 
     <ul class="requirements">
-        <li>An ESP32 board; the ESP32-WROOM-32U with an external antenna gives the best range</li>
+        <li>An ESP32, ESP32-S3 or ESP32-C3 board; the ESP32-WROOM-32U with an external antenna gives the best range</li>
         <li>A USB data cable (not a charge-only cable)</li>
         <li>Chrome or Edge on a desktop computer (Web Serial)</li>
     </ul>
@@ -100,7 +100,7 @@
         <ul>
             <li>Battery, speed, trips, odometer and the light in Home Assistant, discovered automatically</li>
             <li>Tenways bikes (CGO600, CGO800 and the King Meter models)</li>
-            <li>Built on ESPHome: updates over WiFi, and adopt it in the ESPHome add-on to customise</li>
+            <li>Built on ESPHome: updates from Home Assistant, and adopt it in the ESPHome add-on to customise</li>
         </ul>
         <esp-web-install-button manifest="manifest.json">
             <button class="install" slot="activate">Install Tenways Bridge</button>
@@ -116,7 +116,7 @@
         <li>Switch the bike on near the bridge. It connects automatically; no pairing or MAC address is needed.</li>
     </ol>
 
-    <p class="notice">A new install erases the ESP32. Later updates are installed over WiFi.</p>
+    <p class="notice">A new install erases the ESP32. Later updates appear in Home Assistant.</p>
 
     <footer>
         <p>

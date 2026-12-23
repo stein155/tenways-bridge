@@ -2,7 +2,7 @@
 
 Community project with best-effort support. Before opening an issue:
 
-- Update to the latest release from the [web installer](https://stein155.github.io/tenways-bridge/) or over WiFi.
+- Update to the latest release, from Home Assistant or the [web installer](https://stein155.github.io/tenways-bridge/).
 - Restart the ESP32 and the bike display, and close the bike's own app: a display accepts one connection.
 - Check the logs (`esphome logs`, the ESPHome dashboard, or USB serial at `115200` baud).
 - Check that the bike's Bluetooth name matches `device_names`; the defaults are in

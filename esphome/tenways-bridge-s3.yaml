@@ -1,0 +1,12 @@
+# tenways-bridge.yaml for the ESP32-S3.
+
+packages:
+  base: !include tenways-bridge.yaml
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+
+dashboard_import:
+  package_import_url: github://stein155/tenways-bridge/esphome/tenways-bridge-s3.yaml@main
+  import_full_config: false
