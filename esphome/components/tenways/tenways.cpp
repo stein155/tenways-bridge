@@ -31,8 +31,8 @@ static constexpr uint32_t CCCD_CONFIRM_TIMEOUT_MS = 1000;
 // The scan is off for every bike while one is being set up, so a setup that
 // hangs is given up after this long.
 static constexpr uint32_t SETUP_TIMEOUT_MS = 20000;
-// King Meter support is unconfirmed on most bikes: log the first traffic of
-// every connection at DEBUG so a default log shows it, the rest at VERBOSE.
+// Most displays are unconfirmed: log the first traffic of every connection at
+// DEBUG so a default log shows it, the rest at VERBOSE.
 static constexpr uint32_t DEBUG_LOGGED = 20;
 static constexpr uint32_t KM_SUMMARY_INTERVAL_MS = 30000;
 static constexpr uint8_t KM_SWITCH_AFTER_POLLS = 5;
@@ -252,13 +252,12 @@ bool TenwaysComponent::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_
         case ESP_GATTC_NOTIFY_EVT: {
             if (param->notify.handle != this->tx_handle_)
                 break;
-            const bool km = this->transport_ == Transport::KING_METER;
             auto &stats = this->link_stats_;
             const uint8_t *data = param->notify.value;
             size_t len = param->notify.value_len;
             ++stats.notifications;
             stats.notification_bytes += len;
-            this->log_bytes_("RX", param->notify.handle, data, len, km && stats.notifications <= DEBUG_LOGGED);
+            this->log_bytes_("RX", param->notify.handle, data, len, stats.notifications <= DEBUG_LOGGED);
             // An error reply is no data from the bike: it leaves the data
             // watchdog running.
             if (is_at_reply(data, len)) {
@@ -765,8 +764,7 @@ void TenwaysComponent::flush_tx_(uint32_t now) {
         ESP_LOGW(TAG, "Write failed: %d", err);
     } else {
         ++this->link_stats_.requests;
-        this->log_bytes_("TX", this->rx_handle_, frame.data, frame.len,
-                         this->transport_ != Transport::NUS && this->link_stats_.requests <= DEBUG_LOGGED);
+        this->log_bytes_("TX", this->rx_handle_, frame.data, frame.len, this->link_stats_.requests <= DEBUG_LOGGED);
     }
 }
 

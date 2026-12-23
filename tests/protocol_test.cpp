@@ -91,8 +91,9 @@ static void test_king_meter_requests() {
 static void test_king_meter_profiles() {
     check(&km::profile_for("CGO800 Plus") == &km::CGO800_PROFILE, "CGO800 Plus gets the CGO800 profile");
     check(&km::profile_for("CGO800S") == &km::CGO800_PROFILE, "CGO800S gets the CGO800 profile");
-    check(&km::profile_for("CGO009L") == &km::CGO009_PROFILE, "CGO009L gets the CGO009 profile");
-    check(&km::profile_for("CGO009_D") == &km::CGO009_PROFILE, "CGO009_D gets the CGO009 profile");
+    check(&km::profile_for("CGO009") == &km::CGO009_PROFILE, "CGO009 gets its profile");
+    check(&km::profile_for("CGO009L") == &km::AGO_PROFILE, "CGO009L gets the AGO profile");
+    check(&km::profile_for("CGO009_D") == &km::LONGTAIL_PROFILE, "CGO009_D gets the Longtail Duo profile");
     check(&km::profile_for("Longtail Duo_D") == &km::LONGTAIL_PROFILE, "Longtail Duo_D gets its profile");
     check(&km::profile_for("AGO AIR-BELT_D") == &km::AGO_AIR_PROFILE, "AGO AIR-BELT_D gets the AGO AIR profile");
     check(&km::profile_for("Wayfarer_B") == &km::AGO_AIR_PROFILE, "Wayfarer_B gets the AGO AIR profile");
@@ -256,6 +257,48 @@ static void test_nus_parser() {
     FrameParser parser2;
     parser2.feed(state2, implausible.data(), implausible.size(), bad);
     check(state2.power_w == -1, "CGO600 power above 3000 W is ignored");
+}
+
+// An entry without a value must not reset a reading to 0, and a battery above
+// 100 % is no reading.
+static void test_values_without_meaning() {
+    BikeState known;
+    known.battery = 57;
+    known.odometer_km = 1234;
+    known.speed_kmh = 20;
+    known.trip_duration = 600;
+    strcpy(known.serial_number, "SN1");
+    uint32_t bad = 0, unhandled = 0;
+
+    BikeState nus = known;
+    const Bytes empty =
+        reply({0x52, 10, FIELD_ODOMETER, 0, FIELD_BATTERY, 0, FIELD_SPEED, 0, FIELD_TRIP_DURATION, 0, FIELD_SN, 0});
+    FrameParser parser;
+    check(!parser.feed(nus, empty.data(), empty.size(), bad) && parser.frames() == 1,
+          "CGO600 empty values change nothing");
+    check(nus.odometer_km == 1234 && nus.battery == 57 && nus.speed_kmh == 20 && nus.trip_duration == 600 &&
+              strcmp(nus.serial_number, "SN1") == 0,
+          "CGO600 empty values keep the readings");
+
+    for (const auto *profile : {&km::CGO800_PROFILE, &km::AGO_PROFILE}) {
+        BikeState state = known;
+        const Bytes km_empty = reply({0x62, 0x00, 0x09, 0x04, 0x0C, 0, 0x0F, 0, 0x06, 0, 0x04, 0});
+        km::FrameParser km_parser;
+        km_parser.set_profile(profile);
+        check(!km_parser.feed(state, km_empty.data(), km_empty.size(), bad, unhandled) && km_parser.frames() == 1,
+              "KM empty values change nothing");
+        check(state.odometer_km == 1234 && state.battery == 57 && state.speed_kmh == 20,
+              "KM empty values keep the readings");
+    }
+
+    const Bytes too_high = reply({0x52, 3, FIELD_BATTERY, 1, 101});
+    const Bytes full = reply({0x52, 3, FIELD_BATTERY, 1, 100});
+    check(!parser.feed(nus, too_high.data(), too_high.size(), bad) && nus.battery == 57,
+          "battery above 100 % is ignored");
+    check(parser.feed(nus, full.data(), full.size(), bad) && nus.battery == 100, "battery at 100 % is accepted");
+    const Bytes none = reply({0x52, 3, FIELD_BATTERY, 1, 0});
+    check(parser.feed(nus, none.data(), none.size(), bad) && nus.battery == 0, "an empty battery is accepted");
+    check(bad == 0, "frames without meaning are still valid frames");
 }
 
 static void test_crypto() {
@@ -494,6 +537,7 @@ int main() {
     test_king_meter_parser();
     test_nus_requests();
     test_nus_parser();
+    test_values_without_meaning();
     test_crypto();
     test_nus_parser_resync();
     test_nus_light_commands();

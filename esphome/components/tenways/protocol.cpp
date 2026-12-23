@@ -79,6 +79,9 @@ static uint32_t int_be(const uint8_t *data, uint8_t len) {
 }
 
 bool decode_field(BikeState &state, uint8_t field_id, const uint8_t *data, uint8_t len) {
+    // An entry without a value says nothing; decoding it would read as 0.
+    if (len == 0)
+        return false;
     switch (field_id) {
         case FIELD_SN:
             copy_ascii(state.serial_number, sizeof(state.serial_number), data, len);
@@ -88,13 +91,13 @@ bool decode_field(BikeState &state, uint8_t field_id, const uint8_t *data, uint8
             return true;
         case FIELD_POWER: {
             const uint32_t watts = int_be(data, len);
-            if (len == 0 || watts > MAX_PLAUSIBLE_POWER_W)
+            if (watts > MAX_PLAUSIBLE_POWER_W)
                 return false;
             state.power_w = (int) watts;
             return true;
         }
         case FIELD_BATTERY:
-            if (len == 0)
+            if (data[0] > 100)
                 return false;
             state.battery = data[0];
             return true;
@@ -130,8 +133,6 @@ bool decode_field(BikeState &state, uint8_t field_id, const uint8_t *data, uint8
             state.odometer_km = int_be(data, len) / 10.0f;
             return true;
         case FIELD_LIGHT:
-            if (len == 0)
-                return false;
             state.light_on = data[0] != 0;
             state.light_valid = true;
             return true;
@@ -258,10 +259,12 @@ const Profile &profile_for(const char *device_name) {
     // Same order as the app's driver selection.
     if (starts_with(device_name, "CGO800"))
         return CGO800_PROFILE;
+    if (starts_with(device_name, "CGO009L"))
+        return AGO_PROFILE;
+    if (starts_with(device_name, "Longtail Duo") || starts_with(device_name, "CGO009_D"))
+        return LONGTAIL_PROFILE;
     if (starts_with(device_name, "CGO009"))
         return CGO009_PROFILE;
-    if (starts_with(device_name, "Longtail Duo"))
-        return LONGTAIL_PROFILE;
     if (starts_with(device_name, "AGO AIR") || starts_with(device_name, "Wayfarer_B") ||
         starts_with(device_name, "AGOX_D") || starts_with(device_name, "AGOT_D") ||
         starts_with(device_name, "CGO COMPACT_D") || starts_with(device_name, "CGO600_D"))
@@ -351,11 +354,11 @@ static uint8_t to_field_id(uint8_t key) {
 // they map to; the rest decode like CGO600 fields.
 static bool decode_km_field(BikeState &state, const Profile &profile, uint8_t field_id, const uint8_t *data,
                             uint8_t len) {
+    if (len == 0)
+        return false;
     switch (field_id) {
         case FIELD_REMAINING_RANGE: {
             // Whole kilometres; the no-range values are described at Profile.
-            if (len == 0)
-                return false;
             const uint32_t km = int_be(data, len);
             if (profile.cgo800_values) {
                 for (uint8_t i = 0; i < len; i++) {
@@ -380,7 +383,7 @@ static bool decode_km_field(BikeState &state, const Profile &profile, uint8_t fi
             size_t pos = 0;
             for (uint8_t i = 0; i < len && pos + 4 < sizeof(state.firmware); i++)
                 pos += snprintf(state.firmware + pos, sizeof(state.firmware) - pos, i ? ".%u" : "%u", data[i]);
-            return len > 0;
+            return true;
         }
         default:
             return decode_field(state, field_id, data, len);

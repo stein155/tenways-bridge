@@ -27,7 +27,7 @@ The checksum is CRC-16/MODBUS (polynomial `0xA001` reflected, initial value `0xF
 | `0x15` | Trip duration | uint16 BE → seconds |
 | `0x16` | Remaining range | uint16 BE ÷ 10 → km (`0xFFFF` = unknown) |
 | `0x17` | Odometer | uint16 BE ÷ 10 → km |
-| `0x1A` | Battery | uint8 → % |
+| `0x1A` | Battery | uint8 → % (above 100 ignored) |
 | `0x21` | Light | uint8 (0 = off, 1 = on) |
 
 ## King Meter (CGO800 and others)
@@ -43,10 +43,10 @@ Newer displays expose a King Meter service (`43480001-f001-4b49-4e47-204d4554455
 | Profile | Models (advertised name starts with) | Info keys | Status keys |
 |---|---|---|---|
 | CGO800 | `CGO800` | `04 05` | `05 06 07 08 09 0A 0B 0C 0F 11 23` |
-| CGO009 | `CGO009` | `04 05 70 4F 50` | `06 07 08 09 11 12 0A 0B 0C 0F 23 4F 50` |
-| Longtail Duo | `Longtail Duo` | `04 05 4F 70` | `06 07 08 09 11 0A 0B 0C 0F 23 4F` |
+| CGO009 | `CGO009`, but not `CGO009L` or `CGO009_D` | `04 05 70 4F 50` | `06 07 08 09 11 12 0A 0B 0C 0F 23 4F 50` |
+| Longtail Duo | `Longtail Duo`, `CGO009_D` | `04 05 4F 70` | `06 07 08 09 11 0A 0B 0C 0F 23 4F` |
 | AGO AIR | `AGO AIR`, `Wayfarer_B`, `AGOX_D`, `AGOT_D`, `CGO COMPACT_D`, `CGO600_D` | `04 05 4F 76` | as Longtail Duo |
-| AGO | anything else, and bikes without a name | `04 05` | `05 06 07 08 09 11 0A 0B 0C 0F 23` |
+| AGO | anything else, such as `CGO009L`, and bikes without a name | `04 05` | `05 06 07 08 09 11 0A 0B 0C 0F 23` |
 
 AGO AIR models and every model whose name ends in `_D` are written with response, like the app does. When a bike does not answer, the bridge first tries the encryption handshake and then the other CRC order.
 
@@ -61,7 +61,7 @@ AGO AIR models and every model whose name ends in `_D` are written with response
 | `0x0A` | Ride time | uint32 → seconds |
 | `0x0B` | Remaining range | uint16 → km; 655 or 32767 = none (CGO800: any byte ≥ `0x80` = none) |
 | `0x0C` | Odometer | uint32 ÷ 10 → km (CGO800: whole km) |
-| `0x0F` | Battery | uint8 → % |
+| `0x0F` | Battery | uint8 → % (above 100 ignored) |
 | `0x11` | Light | uint8 (0 = off, 1 = on); written to switch the light |
 | `0x23` | Power | uint16 → W (above 3000 ignored) |
 
