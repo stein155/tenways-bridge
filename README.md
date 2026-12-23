@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/stein155/tenways-bridge/actions/workflows/esphome.yml"><img alt="CI" src="https://github.com/stein155/tenways-bridge/actions/workflows/esphome.yml/badge.svg?branch=main"></a>
-  <img alt="ESPHome 2026.10" src="https://img.shields.io/badge/ESPHome-2026.10-111111?logo=esphome&logoColor=white">
+  <img alt="ESPHome 2026.11 or newer" src="https://img.shields.io/badge/ESPHome-2026.11%2B-111111?logo=esphome&logoColor=white">
   <img alt="ESP32" src="https://img.shields.io/badge/ESP32-ESP--IDF-111111?logo=espressif&logoColor=white">
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-111111"></a>
 </p>

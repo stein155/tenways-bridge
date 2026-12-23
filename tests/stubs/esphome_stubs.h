@@ -4,7 +4,7 @@
 // run it on a computer. Time only moves when a test moves test::now, and a
 // little with every log line; what the component asks of the Bluetooth stack
 // goes to a test::Radio. The states of BLEClientBase and ESP32BLETracker follow
-// ESPHome 2026.10.0.
+// ESPHome 2026.12.1.
 
 #include <cstdarg>
 #include <cstdint>
@@ -454,7 +454,8 @@ class BLEClientBase : public Component, public espbt::ESPBTClient {
                 this->set_state_internal_(espbt::ClientState::ESTABLISHED);
                 break;
             case ESP_GATTC_DISCONNECT_EVT:
-                if (this->state() != espbt::ClientState::IDLE) {
+                // Without a link it is left over from the previous one.
+                if (this->state() != espbt::ClientState::IDLE && this->conn_id_ != UNSET_CONN_ID) {
                     this->services_.clear();
                     this->set_disconnecting_();
                 }

@@ -250,6 +250,10 @@ bool TenwaysComponent::gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_
             break;
 
         case ESP_GATTC_DISCONNECT_EVT:
+            // Another state means it is left over from the previous link.
+            if (this->state() != espbt::ClientState::DISCONNECTING)
+                break;
+            [[fallthrough]];
         case ESP_GATTC_CLOSE_EVT:
             this->reset_session_();
             this->update_ble_status_();

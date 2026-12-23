@@ -38,6 +38,12 @@ jobs:
       fail-fast: false
       matrix:
         config: [dev, .install-esp32, .install-esp32s3, .install-esp32c3]
+        esphome: [-r requirements.txt]
+        include:
+          # Releases are built with the version in requirements.txt; people who
+          # build it themselves use newer ones, on another ESP-IDF.
+          - config: dev
+            esphome: esphome==2026.12.2
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
 
@@ -47,7 +53,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install ESPHome
-        run: pip install -r requirements.txt
+        run: pip install ${{ matrix.esphome }}
 
       - name: Create placeholder secrets
         run: |
