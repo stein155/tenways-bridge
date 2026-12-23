@@ -1,6 +1,6 @@
 """Runs the ride blueprint in Home Assistant's own test harness.
 
-pip install -r tests/blueprint/requirements.txt && pytest tests/blueprint
+tests/blueprint/install.sh && pytest tests/blueprint
 """
 
 import asyncio
@@ -73,6 +73,11 @@ class Bike:
         self.report(**values, odometer=odometer)
         await self.hass.async_block_till_done()
 
+    async def battery_settles(self):
+        # The blueprint stores a battery level that stays put for 30 s.
+        async_fire_time_changed(self.hass, dt_util.utcnow() + timedelta(seconds=31))
+        await self.hass.async_block_till_done()
+
     @property
     def rides(self):
         return [event["summary"] for event in self.calendar]
@@ -108,6 +113,9 @@ async def test_ride(bike):
     assert bike.events[0]["ride"]["distance_km"] == 3.4
     assert bike.events[0]["ride"]["duration_s"] == 600
     assert bike.baseline == 103.4
+    await bike.battery_settles()
+    assert bike.stored["battery"] == 85
+    assert len(bike.rides) == 1
 
 
 async def test_minimum_distance(bike):
@@ -157,8 +165,7 @@ async def test_battery_that_stays_put_is_stored(bike):
     bike.report(battery=100)
     await bike.hass.async_block_till_done()
     assert bike.stored["battery"] == 90
-    async_fire_time_changed(bike.hass, dt_util.utcnow() + timedelta(seconds=31))
-    await bike.hass.async_block_till_done()
+    await bike.battery_settles()
     assert bike.stored["battery"] == 100
     assert bike.rides == []
 
