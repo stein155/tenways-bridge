@@ -79,7 +79,7 @@ same ESP32.
 | Tenways CGO009, Longtail Duo, AGO AIR, Wayfarer_B, CGO600_D, AGO, AGOX, AGOT, CARGO, CGO COMPACT_D, CGO001 | 🧪 Experimental |
 
 Experimental displays get the requests the Tenways app uses, but have not been confirmed on a real bike.
-Logs from your bike are welcome in [issue #2](https://github.com/stein155/tenways-bridge/issues/2).
+Does yours work, or not? A [display report](https://github.com/stein155/tenways-bridge/issues/new?template=display_report.yml) helps to get it marked as tested.
 
 ## What you need
 
@@ -215,7 +215,7 @@ chart_type: bar
 | --- | --- | --- |
 | stays `searching` | The bridge does not see the bike. | Switch the bike on near the bridge. Close the Tenways app: a display accepts one connection. Check that the bike's Bluetooth name contains one of `device_names`. |
 | `connecting` or `handshake`, then back to `searching` | The bike is seen, but the connection does not hold. | Move the ESP32 closer to the bike, and away from metal and other 2.4 GHz devices. |
-| `connected`, but entities stay empty | The display does not answer the requests. | Likely an experimental display; share the logs in [issue #2](https://github.com/stein155/tenways-bridge/issues/2). |
+| `connected`, but entities stay empty | The display does not answer the requests. | Likely an experimental display; share the logs in a [display report](https://github.com/stein155/tenways-bridge/issues/new?template=display_report.yml). |
 
 The logs tell the rest: `esphome logs <config> --device <bridge-ip>`, the ESPHome dashboard, or USB serial at
 115200 baud. [SUPPORT.md](SUPPORT.md) lists what to include in a bug report.
